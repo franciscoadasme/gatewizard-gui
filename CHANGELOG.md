@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **WSL display scaling:** splash, main window, and maximize convert Windows DIP work areas to X11 pixels. At 125% (and similar) scaling the window fills the monitor instead of leaving gaps or straddling the bezel on a dual setup. 100% scaling is unchanged.
+
 ## [1.0.16] - 2026-10-30
 
 ### Changed

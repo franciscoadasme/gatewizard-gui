@@ -2,9 +2,30 @@ import { accessSync, readFileSync } from 'fs'
 import { execFileSync } from 'child_process'
 import { screen } from 'electron'
 import { writeStdioSafe } from '../../scripts/stdio-guard.cjs'
+import {
+  MIN_WINDOW_HEIGHT,
+  MIN_WINDOW_WIDTH,
+  centerSizeInMonitorWorkArea,
+  computeDipToX11Scale,
+  maximizeBoundsFromWindowsLayout,
+  monitorFromPoint,
+  workAreaToX11,
+  x11UnionSize
+} from './window-work-area-scale.js'
 
-const MIN_WINDOW_WIDTH = 640
-const MIN_WINDOW_HEIGHT = 480
+export {
+  MIN_WINDOW_HEIGHT,
+  MIN_WINDOW_WIDTH,
+  centerSizeInMonitorWorkArea,
+  computeDipToX11Scale,
+  dipPointToX11,
+  dipUnionSize,
+  maximizeBoundsFromWindowsLayout,
+  monitorFromPoint,
+  workAreaToX11,
+  x11PointToDip,
+  x11UnionSize
+} from './window-work-area-scale.js'
 
 /**
  * Detect WSL/WSLg. Desktop/.deb launches often lack WSL_* env vars that a
@@ -47,8 +68,9 @@ export function applyWslDisplayPlatformSwitches(electronApp) {
 }
 
 /**
- * @typedef {{ x: number, y: number, width: number, height: number, workX: number, workY: number, workWidth: number, workHeight: number, primary: boolean }} WinMonitor
- * @typedef {{ monitors: WinMonitor[], anchorX: number, anchorY: number, originX: number, originY: number }} WinLayout
+ * @typedef {import('./window-work-area-scale.js').WinLayout} WinLayout
+ * @typedef {import('./window-work-area-scale.js').WinMonitor} WinMonitor
+ * @typedef {import('./window-work-area-scale.js').DipToX11Scale} DipToX11Scale
  */
 
 /** @type {WinLayout | null | undefined} */
@@ -58,6 +80,7 @@ let cachedWinLayout = undefined
  * Read Windows monitor layout + launch anchor (foreground window, else cursor).
  * WSLg exposes one wide X11 screen (e.g. 3840×1080); Windows still has per-monitor
  * rects — we need those to place on the console's monitor, not the virtual midpoint.
+ * Values from System.Windows.Forms are DIP (logical pixels), not X11 pixels.
  * @returns {WinLayout | null}
  */
 function probeWindowsLayout() {
@@ -182,22 +205,22 @@ export function refreshWindowsLayout() {
 
 /**
  * @param {WinLayout} layout
- * @param {number} ax
- * @param {number} ay
- * @returns {WinMonitor}
+ * @returns {DipToX11Scale}
  */
-function monitorFromPoint(layout, ax, ay) {
-  const hit = layout.monitors.find(
-    (m) => ax >= m.x && ax < m.x + m.width && ay >= m.y && ay < m.y + m.height
-  )
-  return hit || layout.monitors.find((m) => m.primary) || layout.monitors[0]
+function readLiveDipToX11Scale(layout) {
+  try {
+    const union = x11UnionSize(screen.getAllDisplays())
+    return computeDipToX11Scale(layout, union.width, union.height)
+  } catch {
+    return { sx: 1, sy: 1 }
+  }
 }
 
 /**
  * Center width×height on the Windows monitor under the launch anchor, converted
  * into the WSLg X11 virtual-screen coordinate space.
- * @param {number} width
- * @param {number} height
+ * @param {number} width X11 / Electron pixels
+ * @param {number} height X11 / Electron pixels
  * @returns {{ x: number, y: number, width: number, height: number } | null}
  */
 function boundsFromWindowsLayout(width, height) {
@@ -207,19 +230,21 @@ function boundsFromWindowsLayout(width, height) {
   const layout = cachedWinLayout
   if (!layout) return null
 
+  const { sx, sy } = readLiveDipToX11Scale(layout)
   const mon = monitorFromPoint(layout, layout.anchorX, layout.anchorY)
-  const winX = Math.round(mon.workX + (mon.workWidth - width) / 2)
-  const winY = Math.round(mon.workY + (mon.workHeight - height) / 2)
-  // WSLg X11 origin = top-left of the bounding box of all Windows monitors.
-  const x = winX - layout.originX
-  const y = winY - layout.originY
+  const bounds = centerSizeInMonitorWorkArea(layout, mon, width, height, sx, sy)
+  const winDip = {
+    x: Math.round(mon.workX + (mon.workWidth - width / sx) / 2),
+    y: Math.round(mon.workY + (mon.workHeight - height / sy) / 2)
+  }
   writeStdioSafe(
     process.stderr,
-    `[display] place ${width}x${height} on Windows (${winX},${winY}) → X11 (${x},${y}) ` +
+    `[display] place ${width}x${height} on Windows (${winDip.x},${winDip.y}) → X11 (${bounds.x},${bounds.y}) ` +
       `monitor=${mon.primary ? 'primary' : 'secondary'} ` +
-      `work=${mon.workX},${mon.workY} ${mon.workWidth}x${mon.workHeight}\n`
+      `work=${mon.workX},${mon.workY} ${mon.workWidth}x${mon.workHeight} ` +
+      `scale=${sx.toFixed(3)}x${sy.toFixed(3)}\n`
   )
-  return { x, y, width, height }
+  return bounds
 }
 
 /**
@@ -241,12 +266,12 @@ export function getPreferredLaunchDisplay() {
   try {
     const layout = cachedWinLayout
     if (layout) {
+      const { sx, sy } = readLiveDipToX11Scale(layout)
       const mon = monitorFromPoint(layout, layout.anchorX, layout.anchorY)
-      const x11x = mon.workX + mon.workWidth / 2 - layout.originX
-      const x11y = mon.workY + mon.workHeight / 2 - layout.originY
+      const work = workAreaToX11(mon, layout, sx, sy)
       return screen.getDisplayNearestPoint({
-        x: Math.round(x11x),
-        y: Math.round(x11y)
+        x: Math.round(work.x + work.width / 2),
+        y: Math.round(work.y + work.height / 2)
       })
     }
     const point = screen.getCursorScreenPoint()
@@ -312,29 +337,8 @@ export function getWorkAreaMaximizeBounds(win) {
     if (cachedWinLayout === undefined) cachedWinLayout = probeWindowsLayout()
     const layout = cachedWinLayout
     if (layout) {
-      const b = win.getBounds()
-      const cx = b.x + b.width / 2 + layout.originX
-      const cy = b.y + b.height / 2 + layout.originY
-      const mon = monitorFromPoint(layout, cx, cy)
-      const insetLeft = mon.workX - mon.x
-      const insetTop = mon.workY - mon.y
-      const insetRight = mon.x + mon.width - (mon.workX + mon.workWidth)
-      const insetBottom = mon.y + mon.height - (mon.workY + mon.workHeight)
-      const workAreaLooksFull =
-        insetLeft < 4 && insetTop < 4 && insetRight < 4 && insetBottom < 4
-      // Guess a bottom taskbar only when Windows reports no inset on any edge
-      // (WSLg / auto-hide). A left/right bar already has full workHeight.
-      let workH = mon.workHeight
-      let workY = mon.workY
-      if (workAreaLooksFull) {
-        workH = Math.max(MIN_WINDOW_HEIGHT, mon.height - 48)
-      }
-      return {
-        x: Math.round(mon.workX - layout.originX),
-        y: Math.round(workY - layout.originY),
-        width: Math.max(MIN_WINDOW_WIDTH, Math.round(mon.workWidth)),
-        height: Math.max(MIN_WINDOW_HEIGHT, Math.round(workH))
-      }
+      const { sx, sy } = readLiveDipToX11Scale(layout)
+      return maximizeBoundsFromWindowsLayout(layout, win.getBounds(), sx, sy)
     }
   }
 
