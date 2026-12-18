@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Builder lipid picker:** the **Ext** column is now **Amber**. It shows ✓ for the 258 lipids whose parameters ship with the Amber lipid force field (lipid21 / lipid17), and stays blank for the 3770 PACKMOL-Memgen Lipid_ext lipids, which are not part of Amber. Their validity should be checked in the literature. The narrower column leaves more room for the chemical name. Hovering a row or the selected lipid names its parameter source, a selected Lipid_ext lipid shows **PACKMOL-Memgen** after its name, and search matches `amber` or `memgen`.
+
 ### Fixed
 
 - **WSL display scaling:** splash, main window, and maximize convert Windows DIP work areas to X11 pixels. At 125% (and similar) scaling the window fills the monitor instead of leaving gaps or straddling the bezel on a dual setup. 100% scaling is unchanged.
