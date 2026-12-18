@@ -4140,8 +4140,18 @@
           {isProtocolValid ? protocol.description : 'Load a protocol to get started'}
         </p>
         <div class="flex items-center gap-2">
-          <p class="text-sm">Ensemble:</p>
-          <Select bind:value={ensemble} onchange={onSidebarEnsembleChange}>
+          <label
+            for="eq-production-ensemble"
+            class="cursor-help text-sm"
+            title="Ensemble of the Production stage only. Minimization and equilibration stages keep the ensemble set by the protocol."
+          >
+            Production ensemble:
+          </label>
+          <Select
+            id="eq-production-ensemble"
+            bind:value={ensemble}
+            onchange={onSidebarEnsembleChange}
+          >
             <option value="npt">NPT</option>
             <option value="nvt">NVT</option>
             <option value="npat">NPAT</option>

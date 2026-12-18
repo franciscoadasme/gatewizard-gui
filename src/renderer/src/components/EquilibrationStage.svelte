@@ -267,7 +267,13 @@
       <p class="text-xs text-neutral-500">steps</p>
     {/if}
 
-    <label for="{uid}-ensemble">Ensemble:</label>
+    <label
+      for="{uid}-ensemble"
+      class="cursor-help"
+      title={stageKind === 'production'
+        ? 'Set by Production ensemble above the stages'
+        : 'Set by the protocol for this stage'}>Ensemble:</label
+    >
     <Input
       id="{uid}-ensemble"
       size="sm"
