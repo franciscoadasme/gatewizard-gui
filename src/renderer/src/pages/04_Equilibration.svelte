@@ -4116,19 +4116,7 @@
     style={paneBackgroundStyle}
   >
     <div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 pt-4 pb-6">
-      <button
-        type="button"
-        id="eq-protocol-panel"
-        class="flex w-full items-center justify-between gap-2 text-left"
-        aria-expanded={protocolSectionExpanded}
-        aria-controls="eq-protocol-stages"
-        onclick={() => (protocolSectionExpanded = !protocolSectionExpanded)}
-      >
-        <h1 class="text-xl font-semibold">Equilibration protocol</h1>
-        <span class="text-sm text-neutral-500" aria-hidden="true"
-          >{protocolSectionExpanded ? '▾' : '▸'}</span
-        >
-      </button>
+      <h1 id="eq-protocol-panel" class="text-xl font-semibold">Equilibration protocol</h1>
       <div>
         {#if isProtocolValid}
           <p class="text-sm font-medium text-neutral-800 dark:text-neutral-200">
@@ -4139,7 +4127,7 @@
         <p class="mb-2 text-sm text-neutral-500 dark:text-neutral-400">
           {isProtocolValid ? protocol.description : 'Load a protocol to get started'}
         </p>
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
           <label
             for="eq-production-ensemble"
             class="cursor-help text-sm"
@@ -4159,6 +4147,16 @@
           </Select>
           <Button variant="outline" onclick={loadProtocol}>Load</Button>
           <Button variant="outline" onclick={saveProtocol}>Save</Button>
+          {#if isProtocolValid}
+            <Button
+              variant="outline"
+              aria-expanded={protocolSectionExpanded}
+              aria-controls="eq-protocol-stages"
+              onclick={() => (protocolSectionExpanded = !protocolSectionExpanded)}
+            >
+              {protocolSectionExpanded ? 'Hide details' : 'Show details'}
+            </Button>
+          {/if}
         </div>
       </div>
       {#if isProtocolValid}
