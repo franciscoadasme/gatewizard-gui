@@ -1418,24 +1418,33 @@
     const water = waterModel
     const protein = proteinFf
     const lipid = lipidFf
-    const file = workingFile
     const timer = setTimeout(() => {
-      void refreshForceFieldCheck(water, protein, lipid, file)
+      void refreshForceFieldCheck(water, protein, lipid)
     }, 400)
     return () => clearTimeout(timer)
   })
 
   /**
    * Unknown names block Generate. An untested combination is only a warning.
+   * Uses a minimal valid bilayer payload so missing PDB/lipid/box inputs do
+   * not mask force-field compatibility warnings.
    * @param {string} water
    * @param {string} protein
    * @param {string} lipid
-   * @param {string} file
    */
-  async function refreshForceFieldCheck(water, protein, lipid, file) {
-    if (water !== waterModel || protein !== proteinFf || lipid !== lipidFf || file !== workingFile) return
+  async function refreshForceFieldCheck(water, protein, lipid) {
+    if (water !== waterModel || protein !== proteinFf || lipid !== lipidFf) return
     try {
-      const result = await validateBuilder(buildParams())
+      const result = await validateBuilder({
+        path: '',
+        upper_lipids: ['POPC'],
+        lower_lipids: ['POPC'],
+        lipid_ratios: '1//1',
+        water_model: water,
+        protein_ff: protein,
+        lipid_ff: lipid,
+        distxy_fix: 60
+      })
       const message = String(result.message ?? result.error ?? '')
       const unknown = /Unknown (water model|protein force field|lipid force field)/i.test(message)
       if (!result.valid && unknown) {
@@ -1745,6 +1754,11 @@
               <option value="bcc">AM1-BCC</option>
             </select>
           </div>
+          {#if ligandComboWarning(lig.atomType, lig.chargeMethod)}
+            <p class="text-[11px] leading-snug text-amber-700 dark:text-amber-300">
+              {ligandComboWarning(lig.atomType, lig.chargeMethod)}
+            </p>
+          {/if}
           <div class="flex items-center gap-1">
             <span class="sidebar-label w-12 shrink-0">frcmod</span>
             <input
@@ -1916,6 +1930,11 @@
               <option value="bcc">AM1-BCC</option>
             </select>
           </div>
+          {#if ligandComboWarning(solute.atomType, solute.chargeMethod)}
+            <p class="text-[11px] leading-snug text-amber-700 dark:text-amber-300">
+              {ligandComboWarning(solute.atomType, solute.chargeMethod)}
+            </p>
+          {/if}
           <div class="flex items-center gap-2">
             <Checkbox name="solute-timeout-{i}" bind:checked={solute.useTimeout} />
             <span

@@ -12,10 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Builder lipid picker:** the **Ext** column is now **Amber**. It shows ✓ for the 258 lipids whose parameters ship with the Amber lipid force field (lipid21 / lipid17), and stays blank for the 3770 PACKMOL-Memgen Lipid_ext lipids, which are not part of Amber. Their validity should be checked in the literature. The narrower column leaves more room for the chemical name. Hovering a row or the selected lipid names its parameter source, a selected Lipid_ext lipid shows **PACKMOL-Memgen** after its name, and search matches `amber` or `memgen`.
 - **Equilibration ensemble:** the protocol's **Ensemble** select is now **Production ensemble**, since it only sets the Production stage. Hovering it explains that minimization and equilibration stages keep the protocol's ensemble, and hovering a stage's **Ensemble** says where its value comes from.
 - **Equilibration stage details toggle:** replaced the small chevron on the far right of the **Equilibration protocol** heading with a **Hide details** / **Show details** button right after **Save**.
+- **Builder ligand/solute force-field warning:** selecting a discouraged force-field and charge-method pairing (GAFF2 + AM1-BCC or GAFF + ABCG2) now shows an explicit warning message below the **Charges** select in addition to the amber highlight.
 
 ### Fixed
 
 - **WSL display scaling:** splash, main window, and maximize convert Windows DIP work areas to X11 pixels. At 125% (and similar) scaling the window fills the monitor instead of leaving gaps or straddling the bezel on a dual setup. 100% scaling is unchanged.
+- **Builder force-field compatibility warning:** force-field validation now checks the selected water, protein, and lipid force fields independently of the rest of the form, so untested or unknown combinations show their warning even before a PDB file is loaded.
 
 ## [1.0.16] - 2026-10-30
 
