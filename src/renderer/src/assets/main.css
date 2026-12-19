@@ -204,6 +204,20 @@
     border-radius: 0;
   }
 
+  body {
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  input,
+  textarea,
+  [contenteditable='true'],
+  pre,
+  code {
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
   /* Keep drag zones below the thin top resize edge (WindowResizeHandles). */
   .titlebar-drag-zone {
     -webkit-app-region: drag;
