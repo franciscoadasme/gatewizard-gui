@@ -13659,7 +13659,10 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
           >{structure?.label || pathBasename(filePath) || 'none'}</span
         >
       </p>
-      <div class="flex items-center gap-2">
+      <div
+        class="flex items-center gap-2"
+        title="Number of minimisation steps per starting orientation."
+      >
         <label for="mp-iters" class="dialog-label w-36 shrink-0 text-xs">Iterations</label>
         <input
           id="mp-iters"
@@ -13669,7 +13672,10 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
           bind:value={memproNIters}
         />
       </div>
-      <div class="flex items-center gap-2">
+      <div
+        class="flex items-center gap-2"
+        title="Number of initial starting orientations sampled around the protein."
+      >
         <label for="mp-grid" class="dialog-label w-36 shrink-0 text-xs">Grid size</label>
         <input
           id="mp-grid"
@@ -13679,7 +13685,10 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
           bind:value={memproGridSize}
         />
       </div>
-      <div class="flex items-center gap-2">
+      <div
+        class="flex items-center gap-2"
+        title="Initial hydrophobic core thickness in Å (leave blank for MemPrO's default)."
+      >
         <label for="mp-memthick" class="dialog-label w-36 shrink-0 text-xs"
           >Membrane thickness (Å)</label
         >
@@ -13692,7 +13701,10 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
           placeholder="auto"
         />
       </div>
-      <div class="flex items-center gap-2">
+      <div
+        class="flex items-center gap-2"
+        title="CPU cores to use when running on CPU (leave blank for default)."
+      >
         <label for="mp-cpus" class="dialog-label w-36 shrink-0 text-xs">CPU count</label>
         <input
           id="mp-cpus"
@@ -13703,7 +13715,10 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
           placeholder="default"
         />
       </div>
-      <div class="flex items-center gap-2">
+      <div
+        class="flex items-center gap-2"
+        title="Optional random seed for reproducible orientation results."
+      >
         <label for="mp-seed" class="dialog-label w-36 shrink-0 text-xs">Seed</label>
         <input
           id="mp-seed"
@@ -13718,6 +13733,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
           class="flex items-center gap-1.5 text-xs"
           class:cursor-pointer={!memproPeripheral && !memproCurvature}
           class:opacity-40={memproPeripheral || memproCurvature}
+          title="Orient a protein spanning two bilayers (e.g. Gram-negative envelope)."
         >
           <input
             type="checkbox"
@@ -13731,6 +13747,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
           class="flex items-center gap-1.5 text-xs"
           class:cursor-pointer={!memproDualMembrane}
           class:opacity-40={memproDualMembrane}
+          title="Orient a protein that binds the membrane surface rather than spanning it."
         >
           <input
             type="checkbox"
@@ -13744,6 +13761,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
           class="flex items-center gap-1.5 text-xs"
           class:cursor-pointer={!memproTransmembrane.trim()}
           class:opacity-40={!!memproTransmembrane.trim()}
+          title="Use PDB B-factor values to weight residues during orientation."
         >
           <input
             type="checkbox"
@@ -13753,7 +13771,10 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
           />
           Use weights
         </label>
-        <label class="flex cursor-pointer items-center gap-1.5 text-xs">
+        <label
+          class="flex cursor-pointer items-center gap-1.5 text-xs"
+          title="Invert the oriented protein along the Z-axis (swap leaflets)."
+        >
           <input type="checkbox" bind:checked={memproFlip} class="accent-yellow-400" />
           Flip orientation
         </label>
@@ -13768,7 +13789,10 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
           </span>
         </summary>
         <div class="space-y-2 border-t border-neutral-200 px-2 py-2 dark:border-neutral-800">
-          <div class="flex items-center gap-2">
+          <div
+            class="flex items-center gap-2"
+            title="Hardware backend for JAX (CPU, GPU, or auto-detect)."
+          >
             <label for="mp-dev" class="dialog-label w-36 shrink-0 text-xs">Device</label>
             <select id="mp-dev" class="field-input w-28" bind:value={memproDevice}>
               <option value="cpu">cpu</option>
@@ -13782,7 +13806,10 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
               >GPU install</button
             >
           </div>
-          <div class="flex items-center gap-2">
+          <div
+            class="flex items-center gap-2"
+            title="Criterion used to rank candidate orientations (cluster hits or potential energy)."
+          >
             <label for="mp-rank" class="dialog-label w-36 shrink-0 text-xs">Rank by</label>
             <select id="mp-rank" class="field-input w-28" bind:value={memproRank}>
               <option value="auto">auto</option>
@@ -13790,7 +13817,10 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
               <option value="p">potential</option>
             </select>
           </div>
-          <label class="flex cursor-pointer items-center gap-1.5 text-xs">
+          <label
+            class="flex cursor-pointer items-center gap-1.5 text-xs"
+            title="Use 32-bit floats for faster runs with lower memory usage."
+          >
             <input type="checkbox" bind:checked={memproSinglePrecision} class="accent-yellow-400" />
             Single precision
           </label>
@@ -13798,6 +13828,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
             class="flex items-center gap-1.5 text-xs"
             class:cursor-pointer={memproDualMembrane}
             class:opacity-40={!memproDualMembrane}
+            title="Predict the position of a peptidoglycan layer (requires Dual membrane)."
           >
             <input
               type="checkbox"
@@ -13807,7 +13838,11 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
             />
             Peptidoglycan layer
           </label>
-          <div class="flex items-center gap-2" class:opacity-40={!memproDualMembrane}>
+          <div
+            class="flex items-center gap-2"
+            class:opacity-40={!memproDualMembrane}
+            title="Initial guess for the peptidoglycan layer separation in Å (requires Dual membrane)."
+          >
             <label for="mp-pg-guess" class="dialog-label w-36 shrink-0 text-xs">PG guess (Å)</label>
             <input
               id="mp-pg-guess"
@@ -13818,7 +13853,10 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
               disabled={!memproDualMembrane}
             />
           </div>
-          <div class="flex items-center gap-2">
+          <div
+            class="flex items-center gap-2"
+            title="Average membrane charge per lipid for electrostatic scoring."
+          >
             <label for="mp-charge" class="dialog-label w-36 shrink-0 text-xs">Membrane charge</label>
             <input
               id="mp-charge"
@@ -13829,7 +13867,11 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
               placeholder="0"
             />
           </div>
-          <div class="flex items-center gap-2" class:opacity-40={!memproDualMembrane}>
+          <div
+            class="flex items-center gap-2"
+            class:opacity-40={!memproDualMembrane}
+            title="Charge per lipid for the outer membrane (requires Dual membrane)."
+          >
             <label for="mp-charge-o" class="dialog-label w-36 shrink-0 text-xs">Outer charge</label>
             <input
               id="mp-charge-o"
@@ -13841,7 +13883,11 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
               disabled={!memproDualMembrane}
             />
           </div>
-          <div class="flex items-center gap-2" class:opacity-40={!memproDualMembrane}>
+          <div
+            class="flex items-center gap-2"
+            class:opacity-40={!memproDualMembrane}
+            title="Outer membrane thickness in Å (requires Dual membrane)."
+          >
             <label for="mp-mt-o" class="dialog-label w-36 shrink-0 text-xs">Outer thickness (Å)</label>
             <input
               id="mp-mt-o"
@@ -13857,6 +13903,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
             class="flex items-center gap-1.5 text-xs"
             class:cursor-pointer={!memproCurvature}
             class:opacity-40={memproCurvature}
+            title="Allow MemPrO to refine membrane thickness during minimisation."
           >
             <input
               type="checkbox"
@@ -13866,7 +13913,11 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
             />
             Optimise thickness
           </label>
-          <div class="flex items-center gap-2" class:opacity-40={memproUseWeights}>
+          <div
+            class="flex items-center gap-2"
+            class:opacity-40={memproUseWeights}
+            title="Residue ranges known to be transmembrane (cannot be combined with Use weights)."
+          >
             <label for="mp-tm" class="dialog-label w-36 shrink-0 text-xs">Transmembrane</label>
             <input
               id="mp-tm"
@@ -13881,6 +13932,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
             class="flex items-center gap-1.5 text-xs"
             class:cursor-pointer={!memproCurvature}
             class:opacity-40={memproCurvature}
+            title="Write per-residue membrane insertion scores into the output PDB B-factor column."
           >
             <input
               type="checkbox"
@@ -13894,6 +13946,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
             class="flex items-center gap-1.5 text-xs"
             class:cursor-pointer={!memproDualMembrane && !memproOptimizeThickness && !memproWriteBfactors}
             class:opacity-40={memproDualMembrane || memproOptimizeThickness || memproWriteBfactors}
+            title="Account for local membrane curvature around the protein."
           >
             <input
               type="checkbox"
@@ -13903,11 +13956,17 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
             />
             Curvature
           </label>
-          <div class="flex items-center gap-2">
+          <div
+            class="flex items-center gap-2"
+            title="Path to a Martini topology (.itp) file for coarse-grained input."
+          >
             <label for="mp-itp" class="dialog-label w-36 shrink-0 text-xs">Martini itp</label>
             <input id="mp-itp" type="text" class="min-w-0 flex-1 field-input" bind:value={memproItp} />
           </div>
-          <div class="flex items-center gap-2">
+          <div
+            class="flex items-center gap-2"
+            title="Path to the insane script used when building a coarse-grained membrane."
+          >
             <label for="mp-insane" class="dialog-label w-36 shrink-0 text-xs">Insane path</label>
             <input
               id="mp-insane"
@@ -13916,7 +13975,10 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
               bind:value={memproInsane}
             />
           </div>
-          <div class="flex items-center gap-2">
+          <div
+            class="flex items-center gap-2"
+            title="Build coarse-grained systems for top orientations up to this rank (0 disables)."
+          >
             <label for="mp-bd" class="dialog-label w-36 shrink-0 text-xs">Build ranks below</label>
             <input
               id="mp-bd"
@@ -13927,7 +13989,10 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
               placeholder="0"
             />
           </div>
-          <div class="flex items-center gap-2">
+          <div
+            class="flex items-center gap-2"
+            title="Extra command-line flags forwarded to insane when building a CG system."
+          >
             <label for="mp-bd-args" class="dialog-label w-36 shrink-0 text-xs">Build arguments</label>
             <input
               id="mp-bd-args"
@@ -13936,7 +14001,10 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
               bind:value={memproBuildArgs}
             />
           </div>
-          <div class="flex items-center gap-2">
+          <div
+            class="flex items-center gap-2"
+            title="Comma-separated non-standard residue names to include in orientation."
+          >
             <label for="mp-res" class="dialog-label w-36 shrink-0 text-xs">Extra residues</label>
             <input
               id="mp-res"
@@ -13946,7 +14014,10 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
               placeholder="RES1,RES2"
             />
           </div>
-          <div class="flex items-center gap-2">
+          <div
+            class="flex items-center gap-2"
+            title="Topology (.itp) file defining parameters for the extra residues."
+          >
             <label for="mp-res-itp" class="dialog-label w-36 shrink-0 text-xs">Residue itp</label>
             <input
               id="mp-res-itp"
@@ -13955,7 +14026,10 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
               bind:value={memproAdditionalResiduesItp}
             />
           </div>
-          <div class="flex items-center gap-2">
+          <div
+            class="flex items-center gap-2"
+            title="Folder with coarse-grained definitions for custom residues."
+          >
             <label for="mp-res-cg" class="dialog-label w-36 shrink-0 text-xs">CG residue folder</label>
             <input
               id="mp-res-cg"

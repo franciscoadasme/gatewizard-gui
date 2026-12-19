@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Equilibration ensemble:** the protocol's **Ensemble** select is now **Production ensemble**, since it only sets the Production stage. Hovering it explains that minimization and equilibration stages keep the protocol's ensemble, and hovering a stage's **Ensemble** says where its value comes from.
 - **Equilibration stage details toggle:** replaced the small chevron on the far right of the **Equilibration protocol** heading with a **Hide details** / **Show details** button right after **Save**.
 - **Builder ligand/solute force-field warning:** selecting a discouraged force-field and charge-method pairing (GAFF2 + AM1-BCC or GAFF + ABCG2) now shows an explicit warning message below the **Charges** select in addition to the amber highlight.
+- **MemPro settings descriptions:** hovering any MemPro option (main and advanced settings) in the Visualize tab now shows a short description, so flags like **Dual membrane**, **Peripheral protein**, **Use weights**, and **Flip orientation** are self-explanatory.
 
 ### Fixed
 
