@@ -204,6 +204,11 @@
     border-radius: 0;
   }
 
+  /* Preflight zeroes margins, which drops the UA centring of modal dialogs. */
+  dialog:modal {
+    margin: auto;
+  }
+
   body {
     user-select: none;
     -webkit-user-select: none;
