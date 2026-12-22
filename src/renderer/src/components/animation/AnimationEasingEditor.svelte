@@ -7,6 +7,9 @@
     sampleEasingCurves
   } from '../../lib/animation/easing.js'
   import { floatingPanel } from '../../lib/animation/floatingPanel.js'
+  import { themeState } from '../../lib/theme.svelte.js'
+
+  const isDark = $derived(themeState.current === 'dark')
 
   /**
    * @type {{
@@ -117,15 +120,15 @@
     const { ctx, w, h, pad, plotW, plotH } = r
 
     ctx.clearRect(0, 0, w, h)
-    ctx.fillStyle = '#171717'
+    ctx.fillStyle = isDark ? '#171717' : '#fafafa'
     ctx.fillRect(0, 0, w, h)
 
-    ctx.strokeStyle = '#404040'
+    ctx.strokeStyle = isDark ? '#404040' : '#d4d4d4'
     ctx.lineWidth = 1
     ctx.strokeRect(pad, pad, plotW, plotH)
 
     // Grid
-    ctx.strokeStyle = '#2a2a2a'
+    ctx.strokeStyle = isDark ? '#2a2a2a' : '#e5e5e5'
     for (let i = 1; i < 4; i++) {
       const gx = pad + (plotW * i) / 4
       const gy = pad + (plotH * i) / 4
@@ -144,7 +147,7 @@
       const p2 = toCanvas(localBezier[2], localBezier[3], r)
       const end = toCanvas(1, 1, r)
       const start = toCanvas(0, 0, r)
-      ctx.strokeStyle = '#525252'
+      ctx.strokeStyle = isDark ? '#525252' : '#a3a3a3'
       ctx.setLineDash([4, 4])
       ctx.beginPath()
       ctx.moveTo(start.cx, start.cy)
@@ -165,7 +168,7 @@
       }
     }
 
-    ctx.strokeStyle = '#38bdf8'
+    ctx.strokeStyle = isDark ? '#38bdf8' : '#0284c7'
     ctx.lineWidth = 2
     ctx.beginPath()
     for (let i = 0; i < samples.position.length; i++) {
@@ -176,7 +179,7 @@
     }
     ctx.stroke()
 
-    ctx.fillStyle = '#a3a3a3'
+    ctx.fillStyle = isDark ? '#a3a3a3' : '#525252'
     ctx.font = '10px Roboto, sans-serif'
     ctx.fillText('Start', pad, h - 4)
     ctx.fillText('End', pad + plotW - 18, h - 4)
@@ -190,9 +193,9 @@
     const { ctx, w, h, pad, plotW, plotH } = r
 
     ctx.clearRect(0, 0, w, h)
-    ctx.fillStyle = '#171717'
+    ctx.fillStyle = isDark ? '#171717' : '#fafafa'
     ctx.fillRect(0, 0, w, h)
-    ctx.strokeStyle = '#404040'
+    ctx.strokeStyle = isDark ? '#404040' : '#d4d4d4'
     ctx.lineWidth = 1
     ctx.strokeRect(pad, pad, plotW, plotH)
 
@@ -203,7 +206,7 @@
 
     // Reference line for constant velocity (linear)
     const linY = 1 - (1 - minV) / span
-    ctx.strokeStyle = '#525252'
+    ctx.strokeStyle = isDark ? '#525252' : '#a3a3a3'
     ctx.setLineDash([3, 3])
     ctx.beginPath()
     ctx.moveTo(pad, pad + linY * plotH)
@@ -211,7 +214,7 @@
     ctx.stroke()
     ctx.setLineDash([])
 
-    ctx.strokeStyle = '#f472b6'
+    ctx.strokeStyle = isDark ? '#f472b6' : '#db2777'
     ctx.lineWidth = 2
     ctx.beginPath()
     for (let i = 0; i < samples.velocity.length; i++) {
@@ -225,13 +228,14 @@
     }
     ctx.stroke()
 
-    ctx.fillStyle = '#a3a3a3'
+    ctx.fillStyle = isDark ? '#a3a3a3' : '#525252'
     ctx.font = '10px Roboto, sans-serif'
     ctx.fillText('Velocity (change rate)', pad, 12)
     ctx.fillText('Linear = flat', pad + plotW - 58, 12)
   }
 
   $effect(() => {
+    isDark
     localKind
     localBezier
     samples
@@ -291,32 +295,32 @@
 
 <div
   use:floatingPanel
-  class="fixed right-4 bottom-[7.5rem] z-[220] w-[min(22rem,calc(100vw-1.5rem))] rounded-lg border border-neutral-700 bg-neutral-900 shadow-2xl"
+  class="fixed right-4 bottom-[7.5rem] z-[220] w-[min(22rem,calc(100vw-1.5rem))] rounded-lg border border-neutral-300 bg-white text-neutral-900 shadow-2xl dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
   role="dialog"
   aria-labelledby="easing-editor-title"
   tabindex="-1"
 >
   <div
     data-panel-drag
-    class="flex cursor-grab items-start justify-between gap-2 border-b border-neutral-800 px-3 py-2 active:cursor-grabbing"
+    class="flex cursor-grab items-start justify-between gap-2 border-b border-neutral-200 px-3 py-2 active:cursor-grabbing dark:border-neutral-800"
   >
     <div class="min-w-0">
-      <p id="easing-editor-title" class="text-xs font-semibold text-neutral-100">{trackLabel}</p>
+      <p id="easing-editor-title" class="text-xs font-semibold text-neutral-900 dark:text-neutral-100">{trackLabel}</p>
       <p class="truncate text-[10px] text-neutral-500">
         {fromLabel} ({fromTime_s.toFixed(2)}s) → {toLabel} ({toTime_s.toFixed(2)}s)
       </p>
     </div>
     <button
       type="button"
-      class="shrink-0 rounded px-1.5 py-0.5 text-sm text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
+      class="shrink-0 rounded px-1.5 py-0.5 text-sm text-neutral-500 hover:bg-neutral-100 hover:text-neutral-800 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-200"
       aria-label="Close"
       onclick={onClose}>×</button
     >
   </div>
 
   <div class="space-y-2 px-3 py-2">
-    <p class="text-[10px] text-neutral-400">
-      Choose how motion blends between keyframes. Use <span class="text-neutral-200">Linear</span> for
+    <p class="text-[10px] text-neutral-600 dark:text-neutral-400">
+      Choose how motion blends between keyframes. Use <span class="font-medium text-neutral-900 dark:text-neutral-200">Linear</span> for
       constant-speed turntable rotations.
     </p>
 
@@ -325,8 +329,8 @@
         <button
           type="button"
           class="rounded border px-2 py-1 text-[10px] transition-colors {localKind === preset.kind
-            ? 'border-yellow-500/70 bg-yellow-500/15 text-yellow-200'
-            : 'border-neutral-700 text-neutral-300 hover:border-neutral-600 hover:bg-neutral-800'}"
+            ? 'border-yellow-600/70 bg-yellow-500/15 text-yellow-800 dark:border-yellow-500/70 dark:text-yellow-200'
+            : 'border-neutral-300 text-neutral-700 hover:border-neutral-400 hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-300 dark:hover:border-neutral-600 dark:hover:bg-neutral-800'}"
           title={preset.hint}
           onclick={() => selectPreset(preset.kind)}>{preset.label}</button
         >
@@ -334,8 +338,8 @@
       <button
         type="button"
         class="rounded border px-2 py-1 text-[10px] transition-colors {localKind === 'bezier'
-          ? 'border-yellow-500/70 bg-yellow-500/15 text-yellow-200'
-          : 'border-neutral-700 text-neutral-300 hover:border-neutral-600 hover:bg-neutral-800'}"
+          ? 'border-yellow-600/70 bg-yellow-500/15 text-yellow-800 dark:border-yellow-500/70 dark:text-yellow-200'
+          : 'border-neutral-300 text-neutral-700 hover:border-neutral-400 hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-300 dark:hover:border-neutral-600 dark:hover:bg-neutral-800'}"
         title={EASING_PRESETS.bezier.hint}
         onclick={selectCustom}>Custom</button
       >
@@ -350,7 +354,7 @@
     <div>
       <canvas
         bind:this={posCanvas}
-        class="h-24 w-full cursor-crosshair rounded border border-neutral-800 bg-neutral-950"
+        class="h-24 w-full cursor-crosshair rounded border border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-950"
         aria-label="Position easing curve"
       ></canvas>
       {#if localKind === 'bezier'}
@@ -394,7 +398,7 @@
     <div>
       <canvas
         bind:this={velCanvas}
-        class="h-16 w-full rounded border border-neutral-800 bg-neutral-950"
+        class="h-16 w-full rounded border border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-950"
         aria-label="Velocity curve"
       ></canvas>
     </div>

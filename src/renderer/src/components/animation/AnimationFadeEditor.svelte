@@ -15,6 +15,9 @@
   } from '../../lib/animation/easing.js'
   import RangeInput from '../ui/RangeInput.svelte'
   import { floatingPanel } from '../../lib/animation/floatingPanel.js'
+  import { themeState } from '../../lib/theme.svelte.js'
+
+  const isDark = $derived(themeState.current === 'dark')
 
   /**
    * @type {{
@@ -137,11 +140,11 @@
     const plotW = w - pad * 2
     const plotH = h - pad * 2
 
-    ctx.strokeStyle = '#404040'
+    ctx.strokeStyle = isDark ? '#404040' : '#d4d4d4'
     ctx.lineWidth = 1
     ctx.strokeRect(pad, pad, plotW, plotH)
 
-    ctx.strokeStyle = '#eab308'
+    ctx.strokeStyle = isDark ? '#eab308' : '#ca8a04'
     ctx.lineWidth = 2
     ctx.beginPath()
     for (let i = 0; i < samples.position.length; i++) {
@@ -159,7 +162,7 @@
       const p1 = { x: pad + x1 * plotW, y: pad + (1 - y1) * plotH }
       const p2 = { x: pad + x2 * plotW, y: pad + (1 - y2) * plotH }
       const p3 = { x: pad + plotW, y: pad }
-      ctx.strokeStyle = '#525252'
+      ctx.strokeStyle = isDark ? '#525252' : '#a3a3a3'
       ctx.lineWidth = 1
       ctx.setLineDash([4, 4])
       ctx.beginPath()
@@ -177,12 +180,13 @@
       }
     }
 
-    ctx.fillStyle = '#a3a3a3'
+    ctx.fillStyle = isDark ? '#a3a3a3' : '#525252'
     ctx.font = '10px Roboto, sans-serif'
     ctx.fillText(activeDir === 'in' ? 'Fade in opacity' : 'Fade out opacity', pad, 12)
   }
 
   $effect(() => {
+    isDark
     activeDir
     localInKind
     localOutKind
@@ -256,22 +260,22 @@
 
 <div
   use:floatingPanel
-  class="fixed right-4 bottom-[7.5rem] z-[220] w-[min(22rem,calc(100vw-1.5rem))] rounded-lg border border-neutral-700 bg-neutral-900 shadow-2xl"
+  class="fixed right-4 bottom-[7.5rem] z-[220] w-[min(22rem,calc(100vw-1.5rem))] rounded-lg border border-neutral-300 bg-white text-neutral-900 shadow-2xl dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
   role="dialog"
   aria-labelledby="fade-editor-title"
   tabindex="-1"
 >
   <div
     data-panel-drag
-    class="flex cursor-grab items-start justify-between gap-2 border-b border-neutral-800 px-3 py-2 active:cursor-grabbing"
+    class="flex cursor-grab items-start justify-between gap-2 border-b border-neutral-200 px-3 py-2 active:cursor-grabbing dark:border-neutral-800"
   >
     <div class="min-w-0">
-      <p id="fade-editor-title" class="text-xs font-semibold text-neutral-100">Fade in / out</p>
+      <p id="fade-editor-title" class="text-xs font-semibold text-neutral-900 dark:text-neutral-100">Fade in / out</p>
       <p class="truncate text-[10px] text-neutral-500">{itemLabel}</p>
     </div>
     <button
       type="button"
-      class="shrink-0 rounded px-1.5 py-0.5 text-sm text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
+      class="shrink-0 rounded px-1.5 py-0.5 text-sm text-neutral-500 hover:bg-neutral-100 hover:text-neutral-800 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-200"
       aria-label="Close"
       onclick={onClose}>×</button
     >
@@ -279,7 +283,7 @@
 
   <div class="space-y-3 px-3 py-2">
     <label
-      class="flex cursor-pointer items-center gap-2 rounded border border-neutral-800 px-2 py-1.5 text-[11px] text-neutral-200"
+      class="flex cursor-pointer items-center gap-2 rounded border border-neutral-200 px-2 py-1.5 text-[11px] text-neutral-800 dark:border-neutral-800 dark:text-neutral-200"
     >
       <input
         type="checkbox"
@@ -298,21 +302,21 @@
         <button
           type="button"
           class="flex-1 rounded border px-2 py-1 text-[10px] {activeDir === 'in'
-            ? 'border-yellow-500/70 bg-yellow-500/15 text-yellow-200'
-            : 'border-neutral-700 text-neutral-400 hover:bg-neutral-800'}"
+            ? 'border-yellow-600/70 bg-yellow-500/15 text-yellow-800 dark:border-yellow-500/70 dark:text-yellow-200'
+            : 'border-neutral-300 text-neutral-600 hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-400 dark:hover:bg-neutral-800'}"
           onclick={() => (activeDir = 'in')}>Fade in</button
         >
         <button
           type="button"
           class="flex-1 rounded border px-2 py-1 text-[10px] {activeDir === 'out'
-            ? 'border-yellow-500/70 bg-yellow-500/15 text-yellow-200'
-            : 'border-neutral-700 text-neutral-400 hover:bg-neutral-800'}"
+            ? 'border-yellow-600/70 bg-yellow-500/15 text-yellow-800 dark:border-yellow-500/70 dark:text-yellow-200'
+            : 'border-neutral-300 text-neutral-600 hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-400 dark:hover:bg-neutral-800'}"
           onclick={() => (activeDir = 'out')}>Fade out</button
         >
       </div>
 
       {#if activeDir === 'in'}
-        <label class="flex flex-col gap-1 text-[10px] text-neutral-400">
+        <label class="flex flex-col gap-1 text-[10px] text-neutral-600 dark:text-neutral-400">
           <span>Duration (s) · 0 = instant</span>
           <RangeInput
             bind:value={
@@ -336,8 +340,8 @@
               type="button"
               class="rounded border px-2 py-1 text-[10px] transition-colors {localInKind ===
               preset.kind
-                ? 'border-yellow-500/70 bg-yellow-500/15 text-yellow-200'
-                : 'border-neutral-700 text-neutral-300 hover:border-neutral-600 hover:bg-neutral-800'}"
+                ? 'border-yellow-600/70 bg-yellow-500/15 text-yellow-800 dark:border-yellow-500/70 dark:text-yellow-200'
+                : 'border-neutral-300 text-neutral-700 hover:border-neutral-400 hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-300 dark:hover:border-neutral-600 dark:hover:bg-neutral-800'}"
               title={preset.hint}
               onclick={() => selectPreset('in', preset.kind)}>{preset.label}</button
             >
@@ -345,8 +349,8 @@
           <button
             type="button"
             class="rounded border px-2 py-1 text-[10px] transition-colors {localInKind === 'bezier'
-              ? 'border-yellow-500/70 bg-yellow-500/15 text-yellow-200'
-              : 'border-neutral-700 text-neutral-300 hover:border-neutral-600 hover:bg-neutral-800'}"
+              ? 'border-yellow-600/70 bg-yellow-500/15 text-yellow-800 dark:border-yellow-500/70 dark:text-yellow-200'
+              : 'border-neutral-300 text-neutral-700 hover:border-neutral-400 hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-300 dark:hover:border-neutral-600 dark:hover:bg-neutral-800'}"
             onclick={() => selectCustom('in')}>Custom</button
           >
         </div>
@@ -357,7 +361,7 @@
           )}
         </p>
       {:else}
-        <label class="flex flex-col gap-1 text-[10px] text-neutral-400">
+        <label class="flex flex-col gap-1 text-[10px] text-neutral-600 dark:text-neutral-400">
           <span>Duration (s) · 0 = instant</span>
           <RangeInput
             bind:value={
@@ -381,8 +385,8 @@
               type="button"
               class="rounded border px-2 py-1 text-[10px] transition-colors {localOutKind ===
               preset.kind
-                ? 'border-yellow-500/70 bg-yellow-500/15 text-yellow-200'
-                : 'border-neutral-700 text-neutral-300 hover:border-neutral-600 hover:bg-neutral-800'}"
+                ? 'border-yellow-600/70 bg-yellow-500/15 text-yellow-800 dark:border-yellow-500/70 dark:text-yellow-200'
+                : 'border-neutral-300 text-neutral-700 hover:border-neutral-400 hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-300 dark:hover:border-neutral-600 dark:hover:bg-neutral-800'}"
               title={preset.hint}
               onclick={() => selectPreset('out', preset.kind)}>{preset.label}</button
             >
@@ -390,8 +394,8 @@
           <button
             type="button"
             class="rounded border px-2 py-1 text-[10px] transition-colors {localOutKind === 'bezier'
-              ? 'border-yellow-500/70 bg-yellow-500/15 text-yellow-200'
-              : 'border-neutral-700 text-neutral-300 hover:border-neutral-600 hover:bg-neutral-800'}"
+              ? 'border-yellow-600/70 bg-yellow-500/15 text-yellow-800 dark:border-yellow-500/70 dark:text-yellow-200'
+              : 'border-neutral-300 text-neutral-700 hover:border-neutral-400 hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-300 dark:hover:border-neutral-600 dark:hover:bg-neutral-800'}"
             onclick={() => selectCustom('out')}>Custom</button
           >
         </div>
@@ -406,7 +410,7 @@
       <div class="relative">
         <canvas
           bind:this={canvas}
-          class="h-24 w-full cursor-crosshair rounded border border-neutral-800 bg-neutral-950"
+          class="h-24 w-full cursor-crosshair rounded border border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-950"
           aria-label="Fade opacity curve"
         ></canvas>
         {#if activeKind === 'bezier' && canvas}

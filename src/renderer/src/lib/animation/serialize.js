@@ -1,7 +1,7 @@
 import { DEFAULT_VIEW_MATERIAL } from '../colorSchemes.js'
 import { installSchemeBlend, rebuildColorScheme } from './colorBlend.js'
 import { viewerSettings, normalizeFog, SHADOW_STRENGTH_MAX } from '../viewerSettings.svelte.js'
-import { themeState, setSessionTheme } from '../theme.svelte.js'
+import { themeState } from '../theme.svelte.js'
 import { captureCameraPose } from './cameraPose.js'
 import { defaultFadeSettings, normalizeFadeSettings } from './fade.js'
 import { effectiveViewSelection } from '../viewer/viewSelection.js'
@@ -611,9 +611,6 @@ export function serializeSceneSettings() {
  * @param {Record<string, unknown>} scene
  */
 export function applySceneSettings(scene) {
-  if (scene.theme === 'light' || scene.theme === 'dark') {
-    setSessionTheme(scene.theme)
-  }
   if (typeof scene.backgroundMode === 'string') {
     viewerSettings.backgroundMode = /** @type {'theme' | 'custom'} */ (scene.backgroundMode)
   }

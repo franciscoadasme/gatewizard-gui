@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Builder force-field compatibility warning:** force-field validation now checks the selected water, protein, and lipid force fields independently of the rest of the form, so untested or unknown combinations show their warning even before a PDB file is loaded.
 - **UI text selection:** disabled accidental text selection and I-beam cursors across UI chrome while keeping inputs, textareas, code/log blocks, and error notices selectable.
 - **Centered dialogs:** Visualize dialogs (rename chain, rename/renumber residues, delete atoms, transform, custom selection) now open in the center of the window instead of the top-left corner.
+- **Animation easing & fade dialogs theme:** the animation easing and fade in/out editors now follow the light/dark theme, including their curve charts, and applying animation frames or easing presets no longer overrides the active light/dark app theme.
 
 ## [1.0.16] - 2026-10-30
 
