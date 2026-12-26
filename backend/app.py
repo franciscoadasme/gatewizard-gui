@@ -170,6 +170,7 @@ except ImportError:
         pdb_has_protein = None
 from gatewizard.tools.force_fields import ForceFieldManager
 from gatewizard.tools.ligand_parametrization import (
+    LIGHT_PALETTE,
     detect_ligands,
     parametrize_ligand,
     parametrize_ligand_from_system_pdb,
@@ -1920,11 +1921,23 @@ class LigandImageRequest(BaseModel):
     mol2_path: str | None = None
     width: int = 400
     height: int = 300
+    theme: str | None = "dark"
+
+
+def _ligand_image_theme_kwargs(theme: str | None) -> dict:
+    """Light depictions need a white background and a dark-atom palette."""
+    if str(theme or "").strip().lower() == "light":
+        return {
+            "background_color": (1.0, 1.0, 1.0, 1.0),
+            "atom_palette": LIGHT_PALETTE,
+        }
+    return {}
 
 
 @app.post("/ligand-image")
 def ligand_image_endpoint(payload: LigandImageRequest) -> dict:
     """Generate a 2D depiction of a ligand. Returns base64 PNG."""
+    draw_kwargs = _ligand_image_theme_kwargs(payload.theme)
     with tempfile.TemporaryDirectory() as tmpdir:
         out_path = os.path.join(tmpdir, "ligand.png")
         try:
@@ -1934,6 +1947,7 @@ def ligand_image_endpoint(payload: LigandImageRequest) -> dict:
                     out_path,
                     width=payload.width,
                     height=payload.height,
+                    **draw_kwargs,
                 )
             elif payload.pdb_lines:
                 get_ligand_2d_image_from_pdb_lines(
@@ -1941,6 +1955,7 @@ def ligand_image_endpoint(payload: LigandImageRequest) -> dict:
                     out_path,
                     width=payload.width,
                     height=payload.height,
+                    **draw_kwargs,
                 )
             else:
                 raise HTTPException(

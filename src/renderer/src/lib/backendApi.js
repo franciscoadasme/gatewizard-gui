@@ -285,7 +285,7 @@ export function parametrizeLigand(
 /**
  * Get a base64-encoded 2D image of a ligand.
  * Provide either pdb_lines (initial) or mol2_path (final, after parametrization).
- * @param {{ pdbLines?: string[], mol2Path?: string, width?: number, height?: number }} opts
+ * @param {{ pdbLines?: string[], mol2Path?: string, width?: number, height?: number, theme?: 'light' | 'dark' }} opts
  * @returns {Promise<{ image: string }>}
  */
 export function getLigandImage(opts) {

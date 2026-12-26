@@ -39,6 +39,20 @@
   import { themeState } from '../lib/theme.svelte.js'
   import { themeBackgroundHex } from '../lib/viewerSettings.svelte.js'
 
+  /** @param {string | undefined} status */
+  function statusBadgeClass(status) {
+    if (status === 'running') {
+      return 'bg-yellow-100 text-yellow-900 dark:bg-yellow-800 dark:text-yellow-50'
+    }
+    if (status === 'completed') {
+      return 'bg-green-100 text-green-900 dark:bg-green-800 dark:text-green-50'
+    }
+    if (status === 'failed') {
+      return 'bg-red-100 text-red-900 dark:bg-red-800 dark:text-red-50'
+    }
+    return 'bg-neutral-200 text-neutral-800 dark:bg-neutral-700 dark:text-neutral-100'
+  }
+
   /**
    * Amber 24 recommends GAFF with AM1-BCC and GAFF2 with ABCG2.
    * @param {string | undefined} atomType
@@ -609,7 +623,12 @@
       /** @type {{ pdbLines?: string[], mol2Path?: string }} */
       const opts =
         targetView === 'final' ? { mol2Path: lig.mol2 } : { pdbLines: lig.pdb_lines }
-      const { image } = await getLigandImage(opts)
+      const theme = themeState.current
+      const { image } = await getLigandImage({ ...opts, theme })
+      if (theme !== themeState.current) {
+        ligands[index] = { ...ligands[index], imageLoading: false }
+        return
+      }
       const next = { ...ligands[index], imageView: targetView, imageLoading: false }
       if (targetView === 'final') next.finalImageBase64 = image
       else next.initialImageBase64 = image
@@ -630,6 +649,24 @@
     if (view === 'final' && !lig.mol2) return
     await loadLigandImage(index, view)
   }
+
+  // Redraw cached ligand pictures when the session theme changes.
+  let ligandImagesTheme = ''
+  $effect(() => {
+    const theme = themeState.current
+    if (ligandImagesTheme === theme) return
+    const hadTheme = ligandImagesTheme !== ''
+    ligandImagesTheme = theme
+    if (!hadTheme) return
+    ligands = ligands.map((lig) => ({
+      ...lig,
+      initialImageBase64: '',
+      finalImageBase64: ''
+    }))
+    ligands.forEach((lig, i) => {
+      if (lig.pdb_lines?.length > 0 || lig.mol2) void loadLigandImage(i, lig.imageView)
+    })
+  })
 
   /**
    * Scan polymer caps (FVA/FOR/ETA) for the current PDB and restore cached libs.
@@ -1627,13 +1664,7 @@
                 {cap.name}
                 <span class="opacity-60">({cap.role})</span>
               </span>
-              <span
-                class="rounded px-1 py-0.5"
-                class:bg-neutral-700={cap.status === 'not_parametrized'}
-                class:bg-yellow-800={cap.status === 'running'}
-                class:bg-green-800={cap.status === 'completed'}
-                class:bg-red-800={cap.status === 'failed'}
-              >
+              <span class="rounded px-1 py-0.5 {statusBadgeClass(cap.status)}">
                 {cap.status === 'not_parametrized'
                   ? 'Pending'
                   : cap.status === 'running'
@@ -1697,13 +1728,7 @@
               {:else}
                 <span class="sidebar-subheading">{lig.name}</span>
               {/if}
-              <span
-                class="rounded px-1 py-0.5"
-                class:bg-neutral-700={lig.status === 'not_parametrized' || lig.status === 'manual'}
-                class:bg-yellow-800={lig.status === 'running'}
-                class:bg-green-800={lig.status === 'completed'}
-                class:bg-red-800={lig.status === 'failed'}
-              >
+              <span class="rounded px-1 py-0.5 {statusBadgeClass(lig.status)}">
                 {lig.status === 'not_parametrized'
                   ? 'Pending'
                   : lig.status === 'running'
@@ -1856,13 +1881,7 @@
               bind:value={solute.name}
               title="Residue name; must match the molecule PDB"
             />
-            <span
-              class="rounded px-1 py-0.5"
-              class:bg-neutral-700={solute.status === 'idle' || solute.status === 'manual'}
-              class:bg-yellow-800={solute.status === 'running'}
-              class:bg-green-800={solute.status === 'completed'}
-              class:bg-red-800={solute.status === 'failed'}
-            >
+            <span class="rounded px-1 py-0.5 {statusBadgeClass(solute.status)}">
               {solute.status === 'running'
                 ? 'Running...'
                 : solute.status === 'completed'
@@ -2582,13 +2601,12 @@
               <div class="sidebar-panel space-y-1 p-2">
                 <div class="flex items-center gap-1.5 text-xs">
                   <span class="sidebar-subheading">{lig.name}</span>
-                  <div class="inline-flex overflow-hidden rounded border border-neutral-600">
+                  <div class="inline-flex overflow-hidden rounded border border-neutral-300 dark:border-neutral-600">
                     <button
                       type="button"
-                      class="px-1.5 py-0.5 text-xs"
-                      class:bg-neutral-700={lig.imageView === 'initial'}
-                      class:text-white={lig.imageView === 'initial'}
-                      class:dark:text-neutral-400={lig.imageView !== 'initial'}
+                      class="px-1.5 py-0.5 text-xs {lig.imageView === 'initial'
+                        ? 'bg-neutral-800 text-white dark:bg-neutral-700'
+                        : 'bg-white text-neutral-700 hover:bg-neutral-100 dark:bg-transparent dark:text-neutral-400 dark:hover:bg-neutral-800'}"
                       disabled={!(lig.pdb_lines?.length > 0) || lig.imageLoading}
                       onclick={() => setLigandImageView(i, 'initial')}
                     >
@@ -2596,10 +2614,9 @@
                     </button>
                     <button
                       type="button"
-                      class="border-l border-neutral-600 px-1.5 py-0.5 text-xs"
-                      class:bg-green-800={lig.imageView === 'final'}
-                      class:text-white={lig.imageView === 'final'}
-                      class:dark:text-neutral-400={lig.imageView !== 'final'}
+                      class="border-l border-neutral-300 px-1.5 py-0.5 text-xs dark:border-neutral-600 {lig.imageView === 'final'
+                        ? 'bg-green-700 text-white dark:bg-green-800'
+                        : 'bg-white text-neutral-700 hover:bg-neutral-100 disabled:text-neutral-400 dark:bg-transparent dark:text-neutral-400 dark:hover:bg-neutral-800'}"
                       disabled={!lig.mol2 || lig.imageLoading}
                       title={lig.mol2 ? 'Show parametrized mol2 2D' : 'Parametrize first'}
                       onclick={() => setLigandImageView(i, 'final')}
@@ -2734,8 +2751,11 @@
                   ></div>
                   <span
                     class="mt-0.5 block text-center"
+                    class:text-green-700={done}
                     class:dark:text-green-400={done}
+                    class:text-yellow-700={active}
                     class:dark:text-yellow-400={active}
+                    class:text-neutral-500={!done && !active}
                     class:dark:text-neutral-600={!done && !active}
                     style="font-size: 0.6rem;"
                   >
@@ -2748,7 +2768,7 @@
 
           <!-- Error message -->
           {#if job.error}
-            <div class="mb-2 rounded bg-red-900/30 p-2 text-red-300">{job.error}</div>
+            <div class="mb-2 rounded bg-red-100 p-2 text-red-800 dark:bg-red-900/30 dark:text-red-300">{job.error}</div>
           {/if}
 
           <!-- Log toggle -->
