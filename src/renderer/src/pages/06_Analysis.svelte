@@ -12739,14 +12739,14 @@ Docs: https://docs.mdanalysis.org/stable/documentation_pages/selections.html`}</
       >
         {#if plotViewBusy || structuralTypeChanging}
           <div
-            class="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-neutral-950/25"
+            class="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-white/25 dark:bg-neutral-950/25"
             aria-live="polite"
             aria-busy="true"
           >
             <div
-              class="flex items-center gap-2 rounded-lg border border-neutral-600/50 bg-neutral-900/90 px-4 py-2 text-sm text-neutral-100 shadow-lg"
+              class="flex items-center gap-2 rounded-lg border border-neutral-300 bg-white/95 px-4 py-2 text-sm text-neutral-900 shadow-lg dark:border-neutral-600/50 dark:bg-neutral-900/90 dark:text-neutral-100"
             >
-              <Spinner className="size-5 text-blue-400" />
+              <Spinner className="size-5 text-blue-500 dark:text-blue-400" />
               <span>{plotViewBusyLabel}</span>
             </div>
           </div>

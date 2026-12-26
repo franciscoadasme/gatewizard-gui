@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **UI text selection:** disabled accidental text selection and I-beam cursors across UI chrome while keeping inputs, textareas, code/log blocks, and error notices selectable.
 - **Centered dialogs:** Visualize dialogs (rename chain, rename/renumber residues, delete atoms, transform, custom selection) now open in the center of the window instead of the top-left corner.
 - **Animation easing & fade dialogs theme:** the animation easing and fade in/out editors now follow the light/dark theme, including their curve charts, and applying animation frames or easing presets no longer overrides the active light/dark app theme.
+- **Light theme overlays:** loading overlays (Download PDB / structure loading, view restore, auto-generate representations, updating the view, animation export), the edit-mode panel and atom info strip, measurement and processing hints, the animation timeline menus and keyframe rename dialog, and the Analysis plot busy indicator now follow the light theme instead of always rendering dark.
 
 ## [1.0.16] - 2026-10-30
 

@@ -9962,18 +9962,18 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
         {/if}
         {#if viewerBusy.active && !autoGeneratingViews && !sceneRestoring && !loadingPDB}
           <div
-            class="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-neutral-950/70"
+            class="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-white/70 dark:bg-neutral-950/70"
             style="backdrop-filter:blur(2px)"
             aria-live="polite"
             aria-busy="true"
           >
             <div
-              class="flex w-[min(22rem,90vw)] flex-col items-center gap-3 rounded-xl border border-yellow-600/40 bg-neutral-900/95 px-6 py-5 text-center text-neutral-100 shadow-xl"
+              class="flex w-[min(22rem,90vw)] flex-col items-center gap-3 rounded-xl border border-yellow-600/40 bg-white/95 px-6 py-5 text-center text-neutral-900 shadow-xl dark:bg-neutral-900/95 dark:text-neutral-100"
             >
-              <Spinner className="size-8 text-yellow-400" />
+              <Spinner className="size-8 text-yellow-500 dark:text-yellow-400" />
               <div class="space-y-1">
-                <p class="text-sm font-semibold text-yellow-100">Updating the view</p>
-                <p class="text-xs leading-snug text-neutral-300">
+                <p class="text-sm font-semibold text-yellow-700 dark:text-yellow-100">Updating the view</p>
+                <p class="text-xs leading-snug text-neutral-600 dark:text-neutral-300">
                   {viewerBusy.label || 'This can take a moment. The new drawing will appear when it is ready.'}
                 </p>
               </div>
@@ -9982,18 +9982,18 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
         {/if}
         {#if animExporting}
           <div
-            class="absolute inset-0 z-40 flex items-center justify-center bg-neutral-950/55"
+            class="absolute inset-0 z-40 flex items-center justify-center bg-white/55 dark:bg-neutral-950/55"
             style="backdrop-filter:blur(2px)"
             aria-live="polite"
             aria-busy="true"
           >
             <div
-              class="flex min-w-[16rem] flex-col items-center gap-3 rounded-lg border border-yellow-600/40 bg-neutral-900/95 px-6 py-5 text-center shadow-xl"
+              class="flex min-w-[16rem] flex-col items-center gap-3 rounded-lg border border-yellow-600/40 bg-white/95 px-6 py-5 text-center text-neutral-900 shadow-xl dark:bg-neutral-900/95 dark:text-neutral-100"
             >
-              <Spinner className="size-6 text-yellow-400" />
+              <Spinner className="size-6 text-yellow-500 dark:text-yellow-400" />
               <div>
-                <p class="text-sm font-semibold text-yellow-100">Rendering animation</p>
-                <p class="mt-1 text-xs text-neutral-400">{animExportPhase}</p>
+                <p class="text-sm font-semibold text-yellow-700 dark:text-yellow-100">Rendering animation</p>
+                <p class="mt-1 text-xs text-neutral-500 dark:text-neutral-400">{animExportPhase}</p>
               </div>
               {#if animExportTotal > 0}
                 <div class="w-full">
@@ -10001,7 +10001,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
                     <span>Frame {animExportFrame} / {animExportTotal}</span>
                     <span>{Math.round((animExportFrame / animExportTotal) * 100)}%</span>
                   </div>
-                  <div class="h-1.5 overflow-hidden rounded-full bg-neutral-800">
+                  <div class="h-1.5 overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-800">
                     <div
                       class="h-full rounded-full bg-yellow-500 transition-[width] duration-150"
                       style="width: {Math.round((animExportFrame / animExportTotal) * 100)}%"
@@ -10011,7 +10011,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
               {/if}
               <button
                 type="button"
-                class="mt-1 rounded-md border border-neutral-500/60 bg-neutral-800 px-3 py-1.5 text-xs font-medium text-neutral-100 hover:bg-neutral-700 disabled:opacity-50"
+                class="mt-1 rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-xs font-medium text-neutral-800 hover:bg-neutral-100 disabled:opacity-50 dark:border-neutral-500/60 dark:bg-neutral-800 dark:text-neutral-100 dark:hover:bg-neutral-700"
                 onclick={cancelAnimExport}
                 disabled={animExportPhase === 'Cancelling…'}
               >
@@ -10031,19 +10031,19 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
               ? editHoverGroupIndices.size
               : selectedGroupIndices.size}
             <div
-              class="pointer-events-none absolute right-2 bottom-2 z-20 rounded-lg border border-neutral-700/60 bg-neutral-950/85 px-3 py-2 text-[11px] shadow-lg"
+              class="pointer-events-none absolute right-2 bottom-2 z-20 rounded-lg border border-neutral-300 bg-white/90 px-3 py-2 text-[11px] shadow-lg dark:border-neutral-700/60 dark:bg-neutral-950/85"
               style="backdrop-filter:blur(4px)"
             >
-              <div class="font-mono font-semibold text-white">
+              <div class="font-mono font-semibold text-neutral-900 dark:text-white">
                 {displayAtom.res_name}{displayAtom.res_id}<span
                   class="mx-1 font-normal text-neutral-500">·</span
-                ><span class="text-neutral-300">Chain {displayAtom.chain_id}</span>
+                ><span class="text-neutral-600 dark:text-neutral-300">Chain {displayAtom.chain_id}</span>
               </div>
-              <div class="mt-0.5 text-[10px] text-neutral-400">
+              <div class="mt-0.5 text-[10px] text-neutral-500 dark:text-neutral-400">
                 <span class="font-mono">{displayAtom.name}</span>
-                <span class="mx-0.5 text-neutral-600">·</span>
+                <span class="mx-0.5 text-neutral-400 dark:text-neutral-600">·</span>
                 {displayAtom.element}
-                <span class="mx-0.5 text-neutral-600">·</span>
+                <span class="mx-0.5 text-neutral-400 dark:text-neutral-600">·</span>
                 <span class="font-mono">#{displayAtom.index}</span>
                 {#if groupCount > 1}
                   <span class="ml-1 text-neutral-500">({groupCount} atoms)</span>
@@ -10061,7 +10061,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
         />
         {#if measureMode}
           <div
-            class="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-black/80 px-4 py-1.5 text-xs text-yellow-300"
+            class="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-neutral-300 bg-white/90 px-4 py-1.5 text-xs text-yellow-700 shadow dark:border-transparent dark:bg-black/80 dark:text-yellow-300"
           >
             {measureMode} — pick atom {measurePicks.length + 1} / {MEASURE_NEEDS[measureMode]}
             · right-click to cancel
@@ -10070,26 +10070,26 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
         <!-- Loading spinner while editBusy -->
         {#if editBusy}
           <div class="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
-            <div class="flex items-center gap-2 rounded-full bg-black/50 px-4 py-2 shadow-xl">
-              <Spinner className="size-5 text-yellow-400" />
-              <span class="text-xs font-medium text-yellow-300">Processing…</span>
+            <div class="flex items-center gap-2 rounded-full border border-neutral-300 bg-white/90 px-4 py-2 shadow-xl dark:border-transparent dark:bg-black/50">
+              <Spinner className="size-5 text-yellow-500 dark:text-yellow-400" />
+              <span class="text-xs font-medium text-yellow-700 dark:text-yellow-300">Processing…</span>
             </div>
           </div>
         {/if}
         {#if autoGeneratingViews}
           <div
-            class="absolute inset-0 z-30 flex items-center justify-center bg-neutral-950/70"
+            class="absolute inset-0 z-30 flex items-center justify-center bg-white/70 dark:bg-neutral-950/70"
             style="backdrop-filter:blur(2px)"
             aria-live="polite"
             aria-busy="true"
           >
             <div
-              class="flex w-[min(22rem,90vw)] flex-col items-center gap-3 rounded-xl border border-yellow-600/40 bg-neutral-900/95 px-6 py-5 text-center text-neutral-100 shadow-xl"
+              class="flex w-[min(22rem,90vw)] flex-col items-center gap-3 rounded-xl border border-yellow-600/40 bg-white/95 px-6 py-5 text-center text-neutral-900 shadow-xl dark:bg-neutral-900/95 dark:text-neutral-100"
             >
-              <Spinner className="size-8 text-yellow-400" />
+              <Spinner className="size-8 text-yellow-500 dark:text-yellow-400" />
               <div class="space-y-1">
-                <p class="text-sm font-semibold text-yellow-100">Generating representations</p>
-                <p class="text-xs text-neutral-300">{autoGeneratePhase || 'Preparing views…'}</p>
+                <p class="text-sm font-semibold text-yellow-700 dark:text-yellow-100">Generating representations</p>
+                <p class="text-xs text-neutral-600 dark:text-neutral-300">{autoGeneratePhase || 'Preparing views…'}</p>
               </div>
             </div>
           </div>
@@ -10137,15 +10137,15 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       {/if}
       {#if loadingPDB || sceneRestoring}
         <div
-          class="absolute inset-0 z-40 flex items-center justify-center bg-neutral-950/90"
+          class="absolute inset-0 z-40 flex items-center justify-center bg-white/90 dark:bg-neutral-950/90"
           style="backdrop-filter:blur(3px)"
           aria-live="polite"
           aria-busy="true"
         >
           <div
-            class="flex w-[min(22rem,90vw)] flex-col items-center gap-3 rounded-xl border border-neutral-600/50 bg-neutral-900/95 px-6 py-5 text-center text-neutral-100 shadow-xl"
+            class="flex w-[min(22rem,90vw)] flex-col items-center gap-3 rounded-xl border border-neutral-300 bg-white/95 px-6 py-5 text-center text-neutral-900 shadow-xl dark:border-neutral-600/50 dark:bg-neutral-900/95 dark:text-neutral-100"
           >
-            <Spinner className="size-8 text-sky-400" />
+            <Spinner className="size-8 text-sky-500 dark:text-sky-400" />
             <div class="w-full space-y-1">
               <p class="text-sm font-medium">
                 {#if loadingPDB}
@@ -10155,11 +10155,11 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
                 {/if}
               </p>
               {#if sceneRestoring && sceneRestoringDetail}
-                <p class="truncate text-xs text-neutral-400" title={sceneRestoringDetail}>
+                <p class="truncate text-xs text-neutral-500 dark:text-neutral-400" title={sceneRestoringDetail}>
                   {sceneRestoringDetail}
                 </p>
               {/if}
-              <p class="text-xs text-neutral-400">
+              <p class="text-xs text-neutral-500 dark:text-neutral-400">
                 {#if loadingPDB}
                   {loadingElapsedSec < 1 ? 'Starting…' : `${loadingElapsedSec}s elapsed`}
                 {:else if viewerBusy.active}
@@ -10184,7 +10184,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
                     )}%</span
                   >
                 </div>
-                <div class="h-1.5 overflow-hidden rounded-full bg-neutral-800">
+                <div class="h-1.5 overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-800">
                   <div
                     class="h-full rounded-full bg-sky-500 transition-[width] duration-200"
                     style="width: {Math.min(
