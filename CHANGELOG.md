@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Equilibration stage details toggle:** replaced the small chevron on the far right of the **Equilibration protocol** heading with a **Hide details** / **Show details** button right after **Save**.
 - **Builder ligand/solute force-field warning:** selecting a discouraged force-field and charge-method pairing (GAFF2 + AM1-BCC or GAFF + ABCG2) now shows an explicit warning message below the **Charges** select in addition to the amber highlight.
 - **MemPro settings descriptions:** hovering any MemPro option (main and advanced settings) in the Visualize tab now shows a short description, so flags like **Dual membrane**, **Peripheral protein**, **Use weights**, and **Flip orientation** are self-explanatory.
+- **Builder lipid list:** an **Amber lipids only** checkbox hides PACKMOL-Memgen Lipid_ext lipids and shows the lipids whose parameters ship with the Amber lipid force field.
 
 ### Fixed
 

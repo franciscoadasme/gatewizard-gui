@@ -187,6 +187,8 @@
     )
   }
 
+  /** When true, the lipid list shows only lipids with Amber parameters. */
+  let amberLipidsOnly = $state(false)
   /** @type {string | null} */
   let openLipidMenu = $state(null)
   let lipidMenuQuery = $state('')
@@ -2123,13 +2125,28 @@
                 }}
               />
             </div>
+            <label
+              class="flex cursor-help items-center gap-1.5 border-b border-neutral-200 px-2 py-1 text-[11px] text-neutral-600 dark:border-neutral-800 dark:text-neutral-400"
+              title="Show only lipids whose parameters ship with the Amber lipid force field. PACKMOL-Memgen Lipid_ext lipids stay available when this is off."
+            >
+              <Checkbox
+                size="sm"
+                bind:checked={amberLipidsOnly}
+                onchange={() => {
+                  lipidMenuScroll = 0
+                  if (lipidListEl) lipidListEl.scrollTop = 0
+                }}
+              />
+              Amber lipids only
+            </label>
             {#if !lipidListReady}
               <div class="flex h-52 items-center justify-center gap-2 text-xs text-neutral-500">
                 <Spinner />
                 Loading lipids…
               </div>
             {:else}
-              {@const shown = lipids.filter((item) => lipidMatchesQuery(item, lipidMenuQuery))}
+              {@const catalog = amberLipidsOnly ? lipids.filter((item) => item.amber) : lipids}
+              {@const shown = catalog.filter((item) => lipidMatchesQuery(item, lipidMenuQuery))}
               {@const start = Math.max(0, Math.floor(lipidMenuScroll / LIPID_ROW) - LIPID_OVERSCAN)}
               {@const end = Math.min(
                 shown.length,
@@ -2140,7 +2157,7 @@
               >
                 <span class="text-[10px] font-medium tracking-wide text-neutral-500 uppercase">Lipids</span>
                 <span class="font-mono text-[10px] text-neutral-500 tabular-nums">
-                  {lipidMenuQuery.trim() ? `${shown.length} of ${lipids.length}` : `1–${lipids.length}`}
+                  {lipidMenuQuery.trim() ? `${shown.length} of ${catalog.length}` : `1–${catalog.length}`}
                 </span>
               </div>
               <div
@@ -2198,7 +2215,7 @@
         <h2 class="sidebar-heading">Lipid Composition</h2>
         <SectionHelp
           docsId="lipidCatalog"
-          text="GateWizard supports 4028 lipids. 258 have Amber lipid force field parameters (lipid21 / lipid17) and show ✓ in the Amber column. The other 3770 use PACKMOL-Memgen Lipid_ext parameters, which are not part of Amber; verify their validity in the literature before relying on them. SIRAH and coarse-grained lipids are not supported."
+          text="GateWizard supports 4028 lipids. 258 have Amber lipid force field parameters (lipid21 / lipid17) and show ✓ in the Amber column. The other 3770 use PACKMOL-Memgen Lipid_ext parameters, which are not part of Amber; verify their validity in the literature before relying on them. Turn on Amber lipids only in the lipid list to hide those Lipid_ext lipids. SIRAH and coarse-grained lipids are not supported."
         />
       </div>
       {#if lipidCount < 1}
