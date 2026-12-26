@@ -1,9 +1,13 @@
 <script>
   import {
     allResidueKeys,
+    cellsForChain,
     clickResidueSelection,
     keysInRange,
     parseGapSequence,
+    residueHoverLabel,
+    rulerLabel,
+    sequenceColumns,
     sequenceToText
   } from '../lib/viewer/sequenceBar.js'
 
@@ -53,6 +57,13 @@
         count + row.items.filter((item) => item.kind === 'gap' && item.count > 6).length,
       0
     )
+  )
+  const columns = $derived(sequenceColumns(chains))
+  const chainCells = $derived(
+    chains.map((row) => ({
+      chain: row.chain,
+      cells: cellsForChain(row, columns.min, columns.max)
+    }))
   )
 
   /**
@@ -158,11 +169,11 @@
 <svelte:window onpointerup={onPointerUp} />
 
 <div
-  class="pointer-events-auto absolute inset-x-0 bottom-0 z-20 max-h-[38%] overflow-auto border-t border-neutral-200 bg-white/95 px-2 py-1.5 text-xs dark:border-neutral-800 dark:bg-neutral-950/95"
+  class="pointer-events-auto absolute inset-x-0 bottom-0 z-20 flex max-h-[42%] flex-col border-t border-neutral-200 bg-white/95 text-xs dark:border-neutral-800 dark:bg-neutral-950/95"
   role="region"
   aria-label="Protein sequence"
 >
-  <div class="mb-1 flex flex-wrap items-center gap-2">
+  <div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-neutral-200 px-2 py-1.5 dark:border-neutral-800">
     <span class="font-medium text-neutral-700 dark:text-neutral-200">Sequence</span>
     <button
       type="button"
@@ -203,54 +214,99 @@
     </button>
   </div>
   {#if chains.length === 0}
-    <p class="text-[11px] text-neutral-500">No protein residues in this structure.</p>
-  {/if}
-  {#each chains as row (row.chain)}
-    <div class="mb-1 flex items-start gap-1">
-      <span class="w-6 shrink-0 pt-0.5 font-mono text-[10px] text-neutral-500">{row.chain}</span>
-      <div class="flex flex-wrap gap-px font-mono text-[11px] leading-none">
-        {#each row.items as item (item.key)}
-          {#if item.kind === 'gap'}
-            <button
-              type="button"
-              class="inline-flex items-center rounded px-0.5 text-[9px] {item.count <= 6
-                ? 'bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-200'
-                : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200'}"
-              title={item.count <= 6
-                ? `${item.count} missing residues (${item.after} to ${item.before}). Click to fill this gap.`
-                : `${item.count} missing residues (${item.after} to ${item.before}) will not be completed`}
-              onclick={(event) => openGapAt(event, item)}
-              oncontextmenu={(event) => openGapAt(event, item)}
+    <p class="px-2 py-2 text-[11px] text-neutral-500">No protein residues in this structure.</p>
+  {:else}
+    <div class="min-h-0 flex-1 overflow-auto">
+      <div class="inline-block min-w-full px-2 py-1">
+        <div class="sticky top-0 z-10 flex items-end bg-white/95 pb-0.5 dark:bg-neutral-950/95">
+          <span class="sticky left-0 z-20 w-8 shrink-0 bg-white/95 dark:bg-neutral-950/95"></span>
+          <div class="flex font-mono text-[9px] leading-none text-neutral-500">
+            {#each columns.columns as resid (resid)}
+              {@const label = rulerLabel(resid, columns.min, columns.max)}
+              <span class="relative h-3 w-4 shrink-0">
+                {#if label}
+                  <span class="absolute bottom-0 left-0 whitespace-nowrap">{label}</span>
+                {:else if resid % 5 === 0}
+                  <span class="absolute bottom-0 left-1/2 h-1 w-px -translate-x-1/2 bg-neutral-300 dark:bg-neutral-600"></span>
+                {/if}
+              </span>
+            {/each}
+          </div>
+        </div>
+        {#each chainCells as row (row.chain)}
+          <div class="flex items-center">
+            <span
+              class="sticky left-0 z-10 w-8 shrink-0 bg-white/95 pr-1 font-mono text-[10px] text-neutral-500 dark:bg-neutral-950/95"
+              title={`Chain ${row.chain}`}
             >
-              ·{item.count}·
-            </button>
-          {:else}
-            <button
-              type="button"
-              class="h-4 w-4 rounded-sm {selected.has(item.key)
-                ? 'bg-sky-600 text-white'
-                : 'text-neutral-800 hover:bg-neutral-200 dark:text-neutral-200 dark:hover:bg-neutral-800'}"
-              title={`${item.resname} ${item.resid}`}
-              onpointerdown={(event) => onLetterDown(event, item.key)}
-              onpointerenter={() => onLetterEnter(item.key)}
-              oncontextmenu={(event) => {
-                event.preventDefault()
-                if (!selected.has(item.key)) {
-                  const next = new Set(selected)
-                  next.add(item.key)
-                  anchorKey = item.key
-                  onSelect(next, { focus: true })
-                }
-                onContextMenu(event)
-              }}
-            >
-              {item.letter}
-            </button>
-          {/if}
+              {row.chain}
+            </span>
+            <div class="flex font-mono text-[11px] leading-none">
+              {#each row.cells as cell (cell.key)}
+                {#if cell.kind === 'gap-cell'}
+                  <button
+                    type="button"
+                    class="h-4 w-4 shrink-0 rounded-sm {cell.count <= 6
+                      ? 'text-sky-700 hover:bg-sky-100 dark:text-sky-300 dark:hover:bg-sky-950'
+                      : 'text-amber-700 dark:text-amber-300'}"
+                    title={cell.count <= 6
+                      ? `${cell.count} missing residues (${cell.after} to ${cell.before}). Click to fill this gap.`
+                      : `${cell.count} missing residues (${cell.after} to ${cell.before}) will not be completed`}
+                    onclick={(event) =>
+                      openGapAt(event, {
+                        kind: 'gap',
+                        key: cell.gapKey,
+                        chain: cell.chain,
+                        count: cell.count,
+                        after: cell.after,
+                        before: cell.before,
+                        sequence: cell.sequence
+                      })}
+                    oncontextmenu={(event) =>
+                      openGapAt(event, {
+                        kind: 'gap',
+                        key: cell.gapKey,
+                        chain: cell.chain,
+                        count: cell.count,
+                        after: cell.after,
+                        before: cell.before,
+                        sequence: cell.sequence
+                      })}
+                  >
+                    -
+                  </button>
+                {:else if cell.kind === 'res'}
+                  <button
+                    type="button"
+                    class="h-4 w-4 shrink-0 rounded-sm {selected.has(cell.key)
+                      ? 'bg-sky-600 text-white'
+                      : 'text-neutral-800 hover:bg-neutral-200 dark:text-neutral-200 dark:hover:bg-neutral-800'}"
+                    title={residueHoverLabel(cell.resname, cell.resid)}
+                    onpointerdown={(event) => onLetterDown(event, cell.key)}
+                    onpointerenter={() => onLetterEnter(cell.key)}
+                    oncontextmenu={(event) => {
+                      event.preventDefault()
+                      if (!selected.has(cell.key)) {
+                        const next = new Set(selected)
+                        next.add(cell.key)
+                        anchorKey = cell.key
+                        onSelect(next, { focus: true })
+                      }
+                      onContextMenu(event)
+                    }}
+                  >
+                    {cell.letter}
+                  </button>
+                {:else}
+                  <span class="h-4 w-4 shrink-0" aria-hidden="true"></span>
+                {/if}
+              {/each}
+            </div>
+          </div>
         {/each}
       </div>
     </div>
-  {/each}
+  {/if}
 </div>
 
 {#if gapEditor}

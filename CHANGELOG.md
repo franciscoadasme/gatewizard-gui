@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Builder ligand/solute force-field warning:** selecting a discouraged force-field and charge-method pairing (GAFF2 + AM1-BCC or GAFF + ABCG2) now shows an explicit warning message below the **Charges** select in addition to the amber highlight.
 - **MemPro settings descriptions:** hovering any MemPro option (main and advanced settings) in the Visualize tab now shows a short description, so flags like **Dual membrane**, **Peripheral protein**, **Use weights**, and **Flip orientation** are self-explanatory.
 - **Builder lipid list:** an **Amber lipids only** checkbox hides PACKMOL-Memgen Lipid_ext lipids and shows the lipids whose parameters ship with the Amber lipid force field.
+- **Sequence viewer:** each chain is one horizontal row with a residue-number ruler, and hovering a letter shows the residue name and number, such as **Asp265**.
 
 ### Fixed
 
@@ -25,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Animation easing & fade dialogs theme:** the animation easing and fade in/out editors now follow the light/dark theme, including their curve charts, and applying animation frames or easing presets no longer overrides the active light/dark app theme.
 - **Light theme overlays:** loading overlays (Download PDB / structure loading, view restore, auto-generate representations, updating the view, animation export), the edit-mode panel and atom info strip, measurement and processing hints, the animation timeline menus and keyframe rename dialog, and the Analysis plot busy indicator now follow the light theme instead of always rendering dark.
 - **Builder ligand preview theme:** ligand 2D pictures on the Builder tab follow the light/dark theme, and status badges such as **Pending** stay readable in the light theme.
+- **Sequence viewer alignment:** missing residues are shown as hyphens so one-letter codes line up across chains.
 
 ## [1.0.16] - 2026-10-30
 

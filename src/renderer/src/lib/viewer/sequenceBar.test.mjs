@@ -4,10 +4,14 @@ import {
   allResidueKeys,
   applyGapReport,
   buildSequenceChains,
+  cellsForChain,
   clickResidueSelection,
   keysInRange,
   parseGapSequence,
-  selectionFromKeys
+  residueHoverLabel,
+  rulerLabel,
+  selectionFromKeys,
+  sequenceColumns
 } from './sequenceBar.js'
 
 test('sequence rows keep chains apart and mark numbering holes', () => {
@@ -95,6 +99,31 @@ test('clicking a residue adds it and clicking it again removes only that one', (
   assert.deepEqual([...both].sort(), ['A|1', 'A|2'])
   const cleared = clickResidueSelection(both, 'A|1')
   assert.deepEqual([...cleared], ['A|2'])
+})
+
+test('gap cells are one hyphen per missing residue and chains share columns', () => {
+  const chains = buildSequenceChains([
+    { res_name: 'ALA', res_id: 1, chain_id: 'A' },
+    { res_name: 'GLY', res_id: 5, chain_id: 'A' },
+    { res_name: 'VAL', res_id: 3, chain_id: 'B' }
+  ])
+  const range = sequenceColumns(chains)
+  assert.deepEqual(range.columns, [1, 2, 3, 4, 5])
+  const chainA = cellsForChain(chains[0], range.min, range.max)
+  assert.deepEqual(
+    chainA.map((cell) => (cell.kind === 'gap-cell' ? '-' : cell.kind === 'res' ? cell.letter : ' ')),
+    ['A', '-', '-', '-', 'G']
+  )
+  assert.equal(chainA[1].gapKey, 'A|gap|1|5')
+  const chainB = cellsForChain(chains[1], range.min, range.max)
+  assert.deepEqual(
+    chainB.map((cell) => (cell.kind === 'res' ? cell.letter : ' ')),
+    [' ', ' ', 'V', ' ', ' ']
+  )
+  assert.equal(rulerLabel(1, 1, 5), '1')
+  assert.equal(rulerLabel(2, 1, 5), '')
+  assert.equal(rulerLabel(10, 1, 25), '10')
+  assert.equal(residueHoverLabel('ASP', 265), 'Asp265')
 })
 
 test('a gap sequence can be one letter or three-letter names', () => {

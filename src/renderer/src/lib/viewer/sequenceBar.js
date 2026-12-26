@@ -281,3 +281,91 @@ export function clickResidueSelection(selected, key) {
   else next.add(key)
   return next
 }
+
+/**
+ * Shared residue-number columns so chains line up for comparison.
+ * @param {Array<{ chain: string, items: object[] }>} chains
+ */
+export function sequenceColumns(chains) {
+  let min = Infinity
+  let max = -Infinity
+  for (const row of chains) {
+    for (const item of row.items) {
+      if (item.kind === 'res') {
+        min = Math.min(min, item.resid)
+        max = Math.max(max, item.resid)
+      } else if (item.kind === 'gap') {
+        min = Math.min(min, item.after + 1)
+        max = Math.max(max, item.before - 1)
+      }
+    }
+  }
+  if (!Number.isFinite(min) || !Number.isFinite(max) || max < min) {
+    return { min: 0, max: -1, columns: [] }
+  }
+  /** @type {number[]} */
+  const columns = []
+  for (let resid = min; resid <= max; resid++) columns.push(resid)
+  return { min, max, columns }
+}
+
+/**
+ * One cell per residue number, with each missing residue as its own gap cell.
+ * @param {{ chain: string, items: object[] }} row
+ * @param {number} min
+ * @param {number} max
+ */
+export function cellsForChain(row, min, max) {
+  /** @type {Map<number, object>} */
+  const byResid = new Map()
+  for (const item of row.items) {
+    if (item.kind === 'res') {
+      byResid.set(item.resid, item)
+      continue
+    }
+    if (item.kind !== 'gap') continue
+    for (let resid = item.after + 1; resid < item.before; resid++) {
+      byResid.set(resid, {
+        kind: 'gap-cell',
+        chain: item.chain,
+        resid,
+        count: item.count,
+        after: item.after,
+        before: item.before,
+        fillable: item.fillable,
+        reason: item.reason || '',
+        sequence: item.sequence,
+        gapKey: item.key,
+        key: `${item.chain}|gap|${resid}`
+      })
+    }
+  }
+  /** @type {object[]} */
+  const cells = []
+  for (let resid = min; resid <= max; resid++) {
+    cells.push(byResid.get(resid) || { kind: 'empty', chain: row.chain, resid, key: `${row.chain}|empty|${resid}` })
+  }
+  return cells
+}
+
+/**
+ * Ruler text for a residue number. Empty string means a tick with no label.
+ * @param {number} resid
+ * @param {number} min
+ * @param {number} max
+ */
+export function rulerLabel(resid, min, max) {
+  if (resid === min || resid === max || resid % 10 === 0) return String(resid)
+  return ''
+}
+
+/**
+ * Hover text such as Asp265.
+ * @param {string} resname
+ * @param {number} resid
+ */
+export function residueHoverLabel(resname, resid) {
+  const name = String(resname || '')
+  const pretty = name ? name[0].toUpperCase() + name.slice(1).toLowerCase() : ''
+  return `${pretty}${resid}`
+}
