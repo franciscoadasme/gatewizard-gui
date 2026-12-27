@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Light theme overlays:** loading overlays (Download PDB / structure loading, view restore, auto-generate representations, updating the view, animation export), the edit-mode panel and atom info strip, measurement and processing hints, the animation timeline menus and keyframe rename dialog, and the Analysis plot busy indicator now follow the light theme instead of always rendering dark.
 - **Builder ligand preview theme:** ligand 2D pictures on the Builder tab follow the light/dark theme, and status badges such as **Pending** stay readable in the light theme.
 - **Sequence viewer alignment:** missing residues are shown as hyphens so one-letter codes line up across chains.
+- **Animation safe area:** the guide overlay mutes the area outside the export frame in the dark theme, matching the light theme. The wash stays on the 3D view and no longer covers the timeline, sequence bar, or Representations panel.
 
 ## [1.0.16] - 2026-10-30
 
