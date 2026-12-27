@@ -1587,7 +1587,8 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       // Cartoon meshes are built in this flush. The notice from the previous
       // paint stays up until that work finishes.
       await tick()
-      reframeCameraOnAtoms(collectVisibleViewAtoms(views))
+      // Keep the current camera. Auto-generate only changes representations.
+      if (!camera) reframeCameraOnAtoms(collectVisibleViewAtoms(views))
       logEvent(
         'detail',
         'view',
@@ -4129,7 +4130,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     return Math.hypot(dx, dy, dz) > 1 || Math.abs(previous.extent - next.extent) > 1
   }
 
-  /** Reframe camera to *atoms* and reset orbit pose (e.g. after auto-generate). @param {Atom[] | undefined | null} atoms */
+  /** Reframe camera to *atoms* and reset orbit pose. @param {Atom[] | undefined | null} atoms */
   function reframeCameraOnAtoms(atoms) {
     const base = getCameraForAtoms(atoms)
     if (!base) return
@@ -4635,7 +4636,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       editHoveredAtom = null
       editTooltip = null
       hoverGroupKey = ''
-      await applyEditResult(res)
+      await applyEditResult(res, { keepCamera: true })
     } catch (ex) {
       alert(ex instanceof Error ? ex.message : String(ex))
     } finally {
@@ -5649,7 +5650,12 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     }
   }
 
-  async function applyEditResult(result) {
+  /**
+   * @param {{ path?: string }} result
+   * @param {{ keepCamera?: boolean }} [opts] keepCamera leaves the current view in place.
+   *   Deleting atoms changes the bounding box without moving the atoms that remain.
+   */
+  async function applyEditResult(result, opts = {}) {
     selectedGroupIndices = new Set()
     selectedAtom = null
     showGizmo = false
@@ -5715,7 +5721,8 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       views = /** @type {View[]} */ (retargeted.views)
       forgetDroppedRepresentations(retargeted.droppedIds)
       // MemPro and other rigid moves leave the old camera on empty space.
-      if (poseLeftTheCamera(previousAtoms, newStructure.atoms)) {
+      // A deletion only removes atoms, so the current view still shows what remains.
+      if (!opts.keepCamera && poseLeftTheCamera(previousAtoms, newStructure.atoms)) {
         reframeCameraOnAtoms(newStructure.atoms)
       }
       // Optional: discover new molecule types (e.g. after MemPro). Do not
@@ -5988,7 +5995,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       const res = await editDeleteAtoms({ path: filePath, selection: daSelection })
       dlgDeleteAtoms?.close()
       logEvent('info', 'view', `Deleted atoms: "${daSelection}"`, filePath)
-      await applyEditResult(res)
+      await applyEditResult(res, { keepCamera: true })
     } catch (ex) {
       alert(ex instanceof Error ? ex.message : String(ex))
     } finally {
