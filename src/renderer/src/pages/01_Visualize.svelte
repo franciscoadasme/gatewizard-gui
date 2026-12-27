@@ -133,6 +133,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     captureLabelKeyTracks,
     labelTracksFromCameraKeys
   } from '../lib/animation/channelTracks.js'
+  import { liveViewMatchesSavedFrame } from '../lib/animation/savedFrame.js'
   import {
     applySceneSettings,
     captureViewerSnapshot,
@@ -876,6 +877,24 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
   let animActiveTrack = $state(null)
   let animPlayhead = $state(0)
   let animPlaying = $state(false)
+  let animCameraEpoch = $state(0)
+
+  $effect(() => {
+    if (!animateMode) return
+    const ctrl = mainViewerControls.current
+    const bump = () => {
+      untrack(() => {
+        animCameraEpoch += 1
+      })
+    }
+    if (ctrl?.addEventListener) ctrl.addEventListener('change', bump)
+    const timer = setInterval(bump, 200)
+    bump()
+    return () => {
+      if (ctrl?.removeEventListener) ctrl.removeEventListener('change', bump)
+      clearInterval(timer)
+    }
+  })
   let animExporting = $state(false)
   let animExportPhase = $state('')
   let animExportFrame = $state(0)
@@ -1103,6 +1122,46 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
   /** Base pose XYZ at structure load (for animation diffs + undo). */
   /** @type {Map<number, [number, number, number]>} */
   let baseAtomCoords = $state(new Map())
+
+  const animFrameUnsaved = $derived.by(() => {
+    void animCameraEpoch
+    void views
+    void atomLabels
+    void measurements
+    void axesVisible
+    void axesLinesVisible
+    void previewPositions
+    void viewerSettings.backgroundMode
+    void viewerSettings.customBackgroundHex
+    if (!animateMode || animPlaying || !structure || !camera) return false
+    try {
+      const persistViews = views.filter((v) => !v._isSelHighlight)
+      const snap = captureViewerSnapshot({
+        views: persistViews,
+        filePath,
+        structure,
+        getFraming: () => camera,
+        getViewport: () => ({ axesVisible, axesLinesVisible }),
+        getLabels: () => atomLabels,
+        getMeasurements: () => measurements
+      })
+      const workingAtoms = previewPositions
+        ? applyPreviewOverlayToAtoms(structure.atoms ?? [], previewPositions)
+        : (structure.atoms ?? [])
+      const livePatch = diffFromBase(baseAtomCoords, workingAtoms)
+      const matched = liveViewMatchesSavedFrame(
+        animProject,
+        animPlayhead,
+        snap,
+        livePatch,
+        baseAtomCoords,
+        activeStructureId || animProject.structures?.[0]?.id || null
+      )
+      return !matched
+    } catch {
+      return true
+    }
+  })
   /**
    * Per-structure animation coord overlays keyed by structureId. Views owned by a
    * non-active structure resolve their overlay here so multi-structure animation
@@ -10075,6 +10134,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
             {canvasHeight}
             frameWidth={animProject.exportFrame?.width ?? 1920}
             frameHeight={animProject.exportFrame?.height ?? 1080}
+            unsaved={animFrameUnsaved}
           />
         {/if}
         {#if viewerBusy.active && !autoGeneratingViews && !sceneRestoring && !loadingPDB}

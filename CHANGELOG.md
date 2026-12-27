@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Animation safe area:** the viewport says when the current view is not saved as a frame. The export guide stays on the 3D view, and the rest of the UI stays usable.
 - **Animation labels:** each label has a timeline row, grouped under **Labels**, showing when it is visible. Fade in and fade out can be edited from that row. Label keys can be selected, moved, duplicated, and deleted like the other timeline keys.
 
 ### Changed
