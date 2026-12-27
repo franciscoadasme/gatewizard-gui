@@ -1,3 +1,5 @@
+import { AA1 } from '../viewer/sequenceBar.js'
+
 /**
  * Resolve saved labels / measurements onto the correct structure.
  * Atom indices are per-structure (MDAnalysis 0-based), so two PDBs can share
@@ -14,8 +16,9 @@ export function residueHintFromLabelText(text) {
     .trim()
     .toUpperCase()
   if (!t) return null
-  const stripped = t.replace(/^[A-Z0-9]:/, '')
+  const stripped = t.replace(/^[A-Z0-9]:/, '').replace(/:[A-Z0-9]+$/, '')
   // Letters-only resname + trailing resid so LYS73 is LYS/73, not LYS7/3.
+  // One-letter chips such as I7 and I7:A use the same residue number.
   const m = stripped.match(/([A-Z]{1,4})(\d+)\s*$/)
   if (!m) return null
   return { resName: m[1], resid: Number(m[2]) }
@@ -27,10 +30,12 @@ export function residueHintFromLabelText(text) {
  */
 export function atomMatchesResidueHint(atom, hint) {
   if (!hint || !atom) return false
+  if (Number(atom.res_id) !== hint.resid) return false
   const rn = String(atom.res_name ?? '')
     .trim()
     .toUpperCase()
-  return rn === hint.resName && Number(atom.res_id) === hint.resid
+  if (rn === hint.resName) return true
+  return hint.resName.length === 1 && AA1[rn] === hint.resName
 }
 
 /**

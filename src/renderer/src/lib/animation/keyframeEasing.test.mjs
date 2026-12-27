@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  cameraChannelNeedsKey,
   camerasApproximatelyEqual,
+  overlaysApproximatelyEqual,
   scenesApproximatelyEqual,
+  viewportsApproximatelyEqual,
   viewsApproximatelyEqual,
   easingForCapturedKeyframe,
   previousKeyframeAtTime
@@ -93,6 +96,28 @@ test('previousKeyframeAtTime skips the replaced id', () => {
   ]
   assert.equal(previousKeyframeAtTime(keys, 3, 'b')?.id, 'a')
   assert.equal(previousKeyframeAtTime(keys, 0, 'a'), null)
+})
+
+test('cameraChannelNeedsKey records a new label when the camera is still', () => {
+  const camera = cam(0)
+  const scene = { theme: 'dark', backgroundMode: 'theme' }
+  const prev = {
+    camera,
+    scene,
+    viewport: { axesVisible: true, axesLinesVisible: false },
+    labels: [],
+    measurements: []
+  }
+  const label = { id: 'l1', atomIndex: 12, text: 'ASP43', visible: true }
+  assert.equal(cameraChannelNeedsKey(prev, { ...prev, labels: [label] }), true)
+  assert.equal(cameraChannelNeedsKey(prev, { ...prev }), false)
+  assert.equal(overlaysApproximatelyEqual([label], [{ ...label, screenDX: 4 }]), true)
+  assert.equal(
+    overlaysApproximatelyEqual([label], [{ id: 'l2', atomIndex: 12, text: 'ASP43' }]),
+    false
+  )
+  assert.equal(viewportsApproximatelyEqual(undefined, { axesVisible: true }), true)
+  assert.equal(viewportsApproximatelyEqual({ axesVisible: true }, { axesVisible: false }), false)
 })
 
 test('viewsApproximatelyEqual compares style fields for capture', () => {

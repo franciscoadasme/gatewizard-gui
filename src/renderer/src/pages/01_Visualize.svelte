@@ -119,9 +119,9 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
   } from '../lib/outputFolders.js'
   import { createEmptyProject, normalizeExportQuality, normalizeProject, sortKeyframes, serializeAnimationProject } from '../lib/animation/schema.js'
   import {
-    camerasApproximatelyEqual,
+    cameraChannelNeedsKey,
     coordPatchesApproximatelyEqual,
-    scenesApproximatelyEqual,
+    overlaysApproximatelyEqual,
     viewsApproximatelyEqual,
     previousKeyframeAtTime
   } from '../lib/animation/keyframeEasing.js'
@@ -7484,6 +7484,10 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
         views = /** @type {View[]} */ (nextViews)
       },
       structureCtx: animStructureCtx(),
+      getOverlayAtoms: () => ({
+        fallbackAtoms: structure?.atoms ?? [],
+        structures
+      }),
       baseCoords: baseAtomCoords,
       primaryStructureId: primaryId,
       applyFraming: (framing) => {
@@ -7686,11 +7690,15 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       let structureTracks = { ...(animProject.structureTracks ?? {}) }
       let viewKeyTracks = { ...(animProject.viewKeyTracks ?? {}) }
 
+      const prevCam = previousChannelKey(cameraTrack.keys, time_s)
+      // Labels and measurements live on the camera key. A representation or
+      // structure capture still has to record them, or applying the frame
+      // puts the previous overlays back and the new label disappears.
+      const overlaysChanged =
+        !overlaysApproximatelyEqual(prevCam?.labels, snap.labels) ||
+        !overlaysApproximatelyEqual(prevCam?.measurements, snap.measurements)
       if (writeCamera) {
-        const prevCam = previousChannelKey(cameraTrack.keys, time_s)
-        const cameraChanged = !prevCam || !camerasApproximatelyEqual(prevCam.camera, snap.camera)
-        const sceneChanged = !prevCam || !scenesApproximatelyEqual(prevCam.scene, snap.scene)
-        if (cameraChanged || sceneChanged || focus?.kind === 'camera') {
+        if (cameraChannelNeedsKey(prevCam, snap) || focus?.kind === 'camera') {
           cameraTrack.keys = upsertChannelKey(cameraTrack.keys, {
             id: crypto.randomUUID(),
             time_s,
@@ -7702,6 +7710,17 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
             measurements: snap.measurements
           })
         }
+      } else if (overlaysChanged) {
+        cameraTrack.keys = upsertChannelKey(cameraTrack.keys, {
+          id: crypto.randomUUID(),
+          time_s,
+          camera: snap.camera,
+          cameraEasing: prevCam?.cameraEasing ?? DEFAULT_EASING_KIND,
+          scene: snap.scene,
+          viewport: snap.viewport,
+          labels: snap.labels,
+          measurements: snap.measurements
+        })
       }
 
       if (writeStructure && structureId && (coordPatch || trajStructure || focus?.kind === 'structure')) {

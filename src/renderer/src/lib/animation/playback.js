@@ -62,6 +62,7 @@ function applyViewVisibilityFromState(live, stateView, template, hasSnapshotAtOr
  *   getViews: () => Record<string, unknown>[]
  *   setViews: (views: Record<string, unknown>[]) => void
  *   structureCtx: { path: string | null, atoms?: unknown[], bonds?: unknown[], residues?: unknown[] }
+ *   getOverlayAtoms?: () => import('./overlayAtoms.js').OverlayAtomSource | Array<{ index: number }>
  *   applyFraming?: (framing: import('./schema.js').AnimationCameraFraming) => void
  *   applyViewport?: (viewport: import('./schema.js').AnimationViewport) => void
  *   setLabels?: (labels: Record<string, unknown>[]) => void
@@ -229,11 +230,12 @@ export function applyAnimationAtTime(projectOrKeyframes, time_s, ctx, viewTracks
     ctx.structureCtx.atoms ?? []
   )
   const atomsForOverlays = state.coordPatch ? applyPatchToAtoms(atoms, state.coordPatch) : atoms
+  const overlaySource = ctx.getOverlayAtoms?.() ?? atomsForOverlays
   if (ctx.setLabels) {
-    ctx.setLabels(deserializeAtomLabels(state.labels ?? [], atomsForOverlays))
+    ctx.setLabels(deserializeAtomLabels(state.labels ?? [], overlaySource))
   }
   if (ctx.setMeasurements) {
-    ctx.setMeasurements(deserializeMeasurements(state.measurements ?? [], atomsForOverlays))
+    ctx.setMeasurements(deserializeMeasurements(state.measurements ?? [], overlaySource))
   }
 }
 

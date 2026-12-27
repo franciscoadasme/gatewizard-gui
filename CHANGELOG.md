@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Sequence viewer alignment:** missing residues are shown as hyphens so one-letter codes line up across chains.
 - **Animation safe area:** the guide overlay mutes the area outside the export frame in the dark theme, matching the light theme. The wash stays on the 3D view and no longer covers the timeline, sequence bar, or Representations panel.
 - **Delete atoms and auto-generate:** removing atoms or auto-generating representations keeps the current camera, zoom, and orientation.
+- **Animation labels:** saving a keyframe keeps the label, including a label added before the first key or while a representation track is selected.
 
 ## [1.0.16] - 2026-10-30
 

@@ -9,6 +9,17 @@ import {
 test('residueHintFromLabelText parses LYS73 chips', () => {
   assert.deepEqual(residueHintFromLabelText('LYS73'), { resName: 'LYS', resid: 73 })
   assert.deepEqual(residueHintFromLabelText('A:LYS73'), { resName: 'LYS', resid: 73 })
+  assert.deepEqual(residueHintFromLabelText('I7'), { resName: 'I', resid: 7 })
+  assert.deepEqual(residueHintFromLabelText('I7:A'), { resName: 'I', resid: 7 })
+  assert.deepEqual(residueHintFromLabelText('ILE7:A'), { resName: 'ILE', resid: 7 })
+})
+
+test('one-letter residue labels stay attached to the indexed atom', () => {
+  const atoms = [{ index: 10, x: 1, y: 2, z: 3, res_name: 'ILE', res_id: 7 }]
+  const resolved = atomsForOverlayRecord({ atomIndex: 10, text: 'I7' }, atoms)
+  assert.equal(resolved.atoms, atoms)
+  const chained = atomsForOverlayRecord({ atomIndex: 10, text: 'I7:A' }, atoms)
+  assert.equal(chained.atoms, atoms)
 })
 
 test('legacy labels without structureId attach to the matching residue', () => {

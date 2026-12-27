@@ -161,6 +161,86 @@ export function scenesApproximatelyEqual(a, b) {
 }
 
 /**
+ * @param {unknown} value
+ * @returns {unknown}
+ */
+function stableOverlayValue(value) {
+  if (Array.isArray(value)) return value.map(stableOverlayValue)
+  if (!value || typeof value !== 'object') return value
+  /** @type {Record<string, unknown>} */
+  const out = {}
+  for (const key of Object.keys(value).sort()) {
+    if (key === 'screenDX' || key === 'screenDY' || key === 'opacity') continue
+    const next = /** @type {Record<string, unknown>} */ (value)[key]
+    if (next === undefined) continue
+    out[key] = stableOverlayValue(next)
+  }
+  return out
+}
+
+/**
+ * True when two label or measurement lists describe the same overlays.
+ * Order does not matter. Runtime playback offsets are ignored.
+ * @param {unknown} a
+ * @param {unknown} b
+ */
+export function overlaysApproximatelyEqual(a, b) {
+  const left = Array.isArray(a) ? a : []
+  const right = Array.isArray(b) ? b : []
+  if (left.length !== right.length) return false
+  const canon = (list) =>
+    list
+      .map((item) => stableOverlayValue(item))
+      .sort((x, y) => {
+        const leftId = String(/** @type {{ id?: unknown }} */ (x)?.id ?? '')
+        const rightId = String(/** @type {{ id?: unknown }} */ (y)?.id ?? '')
+        return leftId.localeCompare(rightId)
+      })
+  return JSON.stringify(canon(left)) === JSON.stringify(canon(right))
+}
+
+/**
+ * True when axes visibility matches. Missing flags use the viewer defaults.
+ * @param {{ axesVisible?: boolean, axesLinesVisible?: boolean } | null | undefined} a
+ * @param {{ axesVisible?: boolean, axesLinesVisible?: boolean } | null | undefined} b
+ */
+export function viewportsApproximatelyEqual(a, b) {
+  return (
+    (a?.axesVisible !== false) === (b?.axesVisible !== false) &&
+    (a?.axesLinesVisible === true) === (b?.axesLinesVisible === true)
+  )
+}
+
+/**
+ * Camera keys also store scene, viewport, labels, and measurements.
+ * A capture has to write a new key when any of those changed, or playback
+ * restores the previous key and the new overlay disappears.
+ * @param {{
+ *   camera?: import('./schema.js').AnimationCameraPose | null
+ *   scene?: Record<string, unknown> | null
+ *   viewport?: { axesVisible?: boolean, axesLinesVisible?: boolean } | null
+ *   labels?: unknown
+ *   measurements?: unknown
+ * } | null | undefined} prev
+ * @param {{
+ *   camera?: import('./schema.js').AnimationCameraPose | null
+ *   scene?: Record<string, unknown> | null
+ *   viewport?: { axesVisible?: boolean, axesLinesVisible?: boolean } | null
+ *   labels?: unknown
+ *   measurements?: unknown
+ * }} snap
+ */
+export function cameraChannelNeedsKey(prev, snap) {
+  if (!prev) return true
+  if (!camerasApproximatelyEqual(prev.camera, snap.camera)) return true
+  if (!scenesApproximatelyEqual(prev.scene, snap.scene)) return true
+  if (!viewportsApproximatelyEqual(prev.viewport, snap.viewport)) return true
+  if (!overlaysApproximatelyEqual(prev.labels, snap.labels)) return true
+  if (!overlaysApproximatelyEqual(prev.measurements, snap.measurements)) return true
+  return false
+}
+
+/**
  * Previous keyframe in time (not ``excludeId``).
  * @param {Array<{ id?: string, time_s: number }>} keyframes
  * @param {number} time_s
