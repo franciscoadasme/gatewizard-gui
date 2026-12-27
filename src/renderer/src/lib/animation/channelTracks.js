@@ -6,8 +6,14 @@
 import { applyEasing, DEFAULT_EASING_KIND, normalizeBezier, normalizeEasingKind } from './easing.js'
 import { normalizeFadeSettings, computeOverlayOpacity } from './fade.js'
 import { interpolateCameraPose } from './cameraPoseMath.js'
-import { interpolateScene, interpolateView } from './interpolate.js'
+import {
+  interpolateLabels,
+  interpolateMeasurements,
+  interpolateScene,
+  interpolateView
+} from './interpolate.js'
 import { lerpPatches, normalizeCoordPatch } from '../viewer/workingCoords.js'
+import { overlaysApproximatelyEqual } from './keyframeEasing.js'
 
 /**
  * @typedef {{
@@ -45,9 +51,18 @@ import { lerpPatches, normalizeCoordPatch } from '../viewer/workingCoords.js'
  */
 
 /**
+ * @typedef {{
+ *   id: string
+ *   time_s: number
+ *   label: import('./schema.js').SerializedAtomLabel
+ * }} LabelChannelKey
+ */
+
+/**
  * @typedef {{ keys: CameraChannelKey[] }} CameraTrack
  * @typedef {{ keys: StructureChannelKey[] }} StructureTrack
  * @typedef {{ keys: ViewChannelKey[] }} ViewKeyTrack
+ * @typedef {{ keys: LabelChannelKey[] }} LabelKeyTrack
  */
 
 /** @param {Array<{ time_s: number }>} keys */
@@ -228,6 +243,196 @@ function normalizeViewChannelKey(raw, index, viewId) {
 }
 
 /**
+ * @param {unknown} raw
+ * @returns {Record<string, LabelKeyTrack>}
+ */
+export function normalizeLabelKeyTracks(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  /** @type {Record<string, LabelKeyTrack>} */
+  const out = {}
+  for (const [lid, track] of Object.entries(/** @type {Record<string, unknown>} */ (raw))) {
+    const t = /** @type {Record<string, unknown>} */ (track ?? {})
+    const keys = Array.isArray(t.keys) ? t.keys : []
+    out[lid] = {
+      keys: sortChannelKeys(
+        keys.map((k, i) => normalizeLabelChannelKey(k, i, lid)).filter(Boolean)
+      )
+    }
+  }
+  return out
+}
+
+/**
+ * @param {unknown} raw
+ * @param {number} index
+ * @param {string} labelId
+ * @returns {LabelChannelKey | null}
+ */
+function normalizeLabelChannelKey(raw, index, labelId) {
+  const k = /** @type {Record<string, unknown>} */ (raw ?? {})
+  const label = k.label && typeof k.label === 'object' ? /** @type {any} */ (k.label) : null
+  const next = label ?? (labelId ? { id: labelId } : null)
+  if (!next || typeof next.id !== 'string') return null
+  return {
+    id: typeof k.id === 'string' ? k.id : crypto.randomUUID(),
+    time_s: typeof k.time_s === 'number' ? k.time_s : index,
+    label: {
+      ...next,
+      id: String(next.id || labelId),
+      ...normalizeFadeSettings(next)
+    }
+  }
+}
+
+/**
+ * @param {Record<string, LabelKeyTrack> | null | undefined} tracks
+ */
+export function labelTracksHaveKeys(tracks) {
+  return Object.values(tracks ?? {}).some((track) => (track?.keys?.length ?? 0) > 0)
+}
+
+/**
+ * Build independent label tracks from labels stored on camera keys.
+ * A later camera key that drops a label writes a hidden key so fade-out still plays.
+ * @param {Array<{ time_s: number, labels?: import('./schema.js').SerializedAtomLabel[] }> | null | undefined} cameraKeys
+ * @returns {Record<string, LabelKeyTrack>}
+ */
+export function labelTracksFromCameraKeys(cameraKeys) {
+  const keys = [...(cameraKeys ?? [])].sort((a, b) => a.time_s - b.time_s)
+  /** @type {Record<string, LabelKeyTrack>} */
+  const tracks = {}
+  /** @type {Set<string>} */
+  const seen = new Set()
+  for (let camIndex = 0; camIndex < keys.length; camIndex++) {
+    const cam = keys[camIndex]
+    /** @type {Map<string, import('./schema.js').SerializedAtomLabel>} */
+    const present = new Map()
+    for (const lab of cam.labels ?? []) {
+      if (!lab?.id) continue
+      present.set(lab.id, lab)
+    }
+    for (const [id, lab] of present) {
+      if (!tracks[id]) {
+        tracks[id] = { keys: [] }
+        const prev = keys[camIndex - 1]
+        if (prev && cam.time_s > prev.time_s + 1e-9) {
+          tracks[id].keys.push({
+            id: crypto.randomUUID(),
+            time_s: prev.time_s,
+            label: { ...lab, visible: false }
+          })
+        }
+      }
+      tracks[id].keys.push({
+        id: crypto.randomUUID(),
+        time_s: cam.time_s,
+        label: { ...lab }
+      })
+      seen.add(id)
+    }
+    for (const id of seen) {
+      if (present.has(id)) continue
+      const track = tracks[id]
+      const last = track?.keys[track.keys.length - 1]
+      if (!last || last.label.visible === false) continue
+      track.keys.push({
+        id: crypto.randomUUID(),
+        time_s: cam.time_s,
+        label: { ...last.label, visible: false }
+      })
+    }
+  }
+  return tracks
+}
+
+/**
+ * @param {Record<string, LabelKeyTrack> | null | undefined} tracks
+ * @param {number} time_s
+ * @returns {import('./schema.js').SerializedAtomLabel[]}
+ */
+export function sampleLabelTracksAtTime(tracks, time_s) {
+  /** @type {import('./schema.js').SerializedAtomLabel[]} */
+  const labels = []
+  for (const track of Object.values(tracks ?? {})) {
+    const keys = [...(track?.keys ?? [])].sort((a, b) => a.time_s - b.time_s)
+    if (!keys.length) continue
+    if (time_s + 1e-9 < keys[0].time_s) continue
+    const seg = findChannelSegment(keys, time_s)
+    if (!seg) continue
+    const sampled = interpolateLabels(
+      seg.from.label ? [seg.from.label] : [],
+      seg.to.label ? [seg.to.label] : [],
+      seg.from === seg.to ? 0 : seg.rawT,
+      seg.rawT,
+      seg.segmentDuration
+    )
+    labels.push(...sampled)
+  }
+  return labels
+}
+
+/**
+ * @template {{ time_s: number }} T
+ * @param {T[] | null | undefined} keys
+ * @param {number} time_s
+ * @returns {T | null}
+ */
+function previousKeyAtTime(keys, time_s) {
+  let best = null
+  for (const key of keys || []) {
+    if (key.time_s > time_s + 1e-6) continue
+    if (!best || key.time_s > best.time_s) best = key
+  }
+  return best
+}
+
+/**
+ * Write label keys at the playhead. Unchanged labels keep their previous key.
+ * A label that disappeared gets a hidden key so fade-out still plays.
+ * @param {Record<string, LabelKeyTrack> | null | undefined} tracks
+ * @param {import('./schema.js').SerializedAtomLabel[] | null | undefined} liveLabels
+ * @param {number} time_s
+ * @returns {Record<string, LabelKeyTrack>}
+ */
+export function captureLabelKeyTracks(tracks, liveLabels, time_s) {
+  /** @type {Record<string, LabelKeyTrack>} */
+  const next = { ...(tracks ?? {}) }
+  /** @type {Map<string, import('./schema.js').SerializedAtomLabel>} */
+  const live = new Map()
+  for (const lab of liveLabels ?? []) {
+    if (lab?.id) live.set(lab.id, lab)
+  }
+  const ids = new Set([...Object.keys(next), ...live.keys()])
+  for (const id of ids) {
+    const prevKeys = next[id]?.keys ?? []
+    const prev = previousKeyAtTime(prevKeys, time_s)
+    const current = live.get(id)
+    if (current) {
+      const unchanged =
+        prev && overlaysApproximatelyEqual([prev.label], [{ ...current, id }])
+      if (unchanged) continue
+      next[id] = {
+        keys: upsertChannelKey(prevKeys, {
+          id: crypto.randomUUID(),
+          time_s,
+          label: { ...current, id }
+        })
+      }
+      continue
+    }
+    if (!prev?.label || prev.label.visible === false) continue
+    next[id] = {
+      keys: upsertChannelKey(prevKeys, {
+        id: crypto.randomUUID(),
+        time_s,
+        label: { ...prev.label, visible: false }
+      })
+    }
+  }
+  return next
+}
+
+/**
  * Expand legacy shared keyframes into independent channel tracks.
  * @param {import('./schema.js').AnimationKeyframe[]} keyframes
  * @param {string | null} [primaryId]
@@ -297,10 +502,12 @@ export function migrateKeyframesToChannelTracks(keyframes, primaryId = null) {
     viewKeyTracks[vid] = { keys: sortChannelKeys(keys) }
   }
 
+  const cameraTrack = { keys: sortChannelKeys(cameraKeys) }
   return {
-    cameraTrack: { keys: sortChannelKeys(cameraKeys) },
+    cameraTrack,
     structureTracks,
-    viewKeyTracks
+    viewKeyTracks,
+    labelKeyTracks: labelTracksFromCameraKeys(cameraTrack.keys)
   }
 }
 
@@ -312,7 +519,8 @@ export function projectHasChannelTracks(project) {
   return !!(
     project?.cameraTrack?.keys?.length ||
     (project?.structureTracks && Object.keys(project.structureTracks).length) ||
-    (project?.viewKeyTracks && Object.keys(project.viewKeyTracks).length)
+    (project?.viewKeyTracks && Object.keys(project.viewKeyTracks).length) ||
+    labelTracksHaveKeys(project?.labelKeyTracks)
   )
 }
 
@@ -359,13 +567,19 @@ export function interpolateChannelsAtTime(
   const cameraTrack = project.cameraTrack ?? { keys: [] }
   const structureTracks = project.structureTracks ?? {}
   const viewKeyTracks = project.viewKeyTracks ?? {}
+  const labelKeyTracks = project.labelKeyTracks ?? {}
   const viewOrder =
     Array.isArray(project.viewTracks) && project.viewTracks.length
       ? project.viewTracks
       : Object.keys(viewKeyTracks)
 
   const camSeg = findChannelSegment(cameraTrack.keys, time_s)
-  if (!camSeg && !Object.keys(structureTracks).length && !Object.keys(viewKeyTracks).length) {
+  if (
+    !camSeg &&
+    !Object.keys(structureTracks).length &&
+    !Object.keys(viewKeyTracks).length &&
+    !labelTracksHaveKeys(labelKeyTracks)
+  ) {
     return null
   }
 
@@ -397,8 +611,24 @@ export function interpolateChannelsAtTime(
     }
     scene = interpolateScene(camSeg.from.scene ?? {}, camSeg.to.scene ?? {}, t)
     viewport = t < 0.5 ? camSeg.from.viewport : camSeg.to.viewport
-    labels = t < 0.5 ? (camSeg.from.labels ?? []) : (camSeg.to.labels ?? [])
-    measurements = t < 0.5 ? (camSeg.from.measurements ?? []) : (camSeg.to.measurements ?? [])
+    labels = interpolateLabels(
+      camSeg.from.labels,
+      camSeg.to.labels,
+      t,
+      camSeg.rawT,
+      camSeg.segmentDuration
+    )
+    measurements = interpolateMeasurements(
+      camSeg.from.measurements,
+      camSeg.to.measurements,
+      t,
+      camSeg.rawT,
+      camSeg.segmentDuration
+    )
+  }
+
+  if (project.labelKeyTracks && Object.keys(labelKeyTracks).length) {
+    labels = sampleLabelTracksAtTime(labelKeyTracks, time_s)
   }
 
   /** @type {Record<string, { indices: number[], xyz: number[] }>} */

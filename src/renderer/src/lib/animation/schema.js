@@ -7,8 +7,11 @@ import { DEFAULT_ANIMATION_EXPORT_FORMAT, coerceExportFormat } from './exportFor
 import { normalizeStructuresMeta } from '../visualizeStructures.js'
 import { normalizeVisibilityGroups } from '../visualizeGroups.js'
 import {
+  labelTracksFromCameraKeys,
+  labelTracksHaveKeys,
   migrateKeyframesToChannelTracks,
   normalizeCameraTrack,
+  normalizeLabelKeyTracks,
   normalizeStructureTracks,
   normalizeViewKeyTracks,
   projectHasChannelTracks
@@ -201,6 +204,7 @@ import {
  * @property {{ keys: import('./channelTracks.js').CameraChannelKey[] }} [cameraTrack]
  * @property {Record<string, { keys: import('./channelTracks.js').StructureChannelKey[] }>} [structureTracks]
  * @property {Record<string, { keys: import('./channelTracks.js').ViewChannelKey[] }>} [viewKeyTracks]
+ * @property {Record<string, { keys: import('./channelTracks.js').LabelChannelKey[] }>} [labelKeyTracks]
  * @property {string[]} [viewTracks]
  * @property {AnimationExportFrame} [exportFrame]
  * @property {string} [outputFolder]
@@ -301,6 +305,7 @@ export function createEmptyProject(overrides = {}) {
     cameraTrack: { keys: [] },
     structureTracks: {},
     viewKeyTracks: {},
+    labelKeyTracks: {},
     viewTracks: [],
     exportFrame: defaultExportFrame(),
     outputFolder: '',
@@ -372,25 +377,38 @@ export function normalizeProject(data) {
     projectHasChannelTracks({
       cameraTrack: raw.cameraTrack,
       structureTracks: raw.structureTracks,
-      viewKeyTracks: raw.viewKeyTracks
+      viewKeyTracks: raw.viewKeyTracks,
+      labelKeyTracks: raw.labelKeyTracks
     }) ||
     (Array.isArray(/** @type {any} */ (raw.cameraTrack)?.keys) &&
       /** @type {any} */ (raw.cameraTrack).keys.length > 0)
 
-  if (hasChannels || raw.cameraTrack || raw.structureTracks || raw.viewKeyTracks) {
+  if (
+    hasChannels ||
+    raw.cameraTrack ||
+    raw.structureTracks ||
+    raw.viewKeyTracks ||
+    raw.labelKeyTracks
+  ) {
     project.cameraTrack = normalizeCameraTrack(raw.cameraTrack)
     project.structureTracks = normalizeStructureTracks(raw.structureTracks)
     project.viewKeyTracks = normalizeViewKeyTracks(raw.viewKeyTracks)
+    project.labelKeyTracks = normalizeLabelKeyTracks(raw.labelKeyTracks)
   }
   if (!projectHasChannelTracks(project) && project.keyframes.length) {
     const migrated = migrateKeyframesToChannelTracks(project.keyframes, primaryId ?? null)
     project.cameraTrack = migrated.cameraTrack
     project.structureTracks = migrated.structureTracks
     project.viewKeyTracks = migrated.viewKeyTracks
+    project.labelKeyTracks = migrated.labelKeyTracks
   }
   if (!project.cameraTrack) project.cameraTrack = { keys: [] }
   if (!project.structureTracks) project.structureTracks = {}
   if (!project.viewKeyTracks) project.viewKeyTracks = {}
+  if (!project.labelKeyTracks) project.labelKeyTracks = {}
+  if (!raw.labelKeyTracks && !labelTracksHaveKeys(project.labelKeyTracks)) {
+    project.labelKeyTracks = labelTracksFromCameraKeys(project.cameraTrack.keys)
+  }
   project.viewTracks = reconcileViewTracks(
     project.viewTracks,
     project.keyframes,
@@ -400,7 +418,8 @@ export function normalizeProject(data) {
   const channelTimes = [
     ...(project.cameraTrack.keys || []).map((k) => k.time_s),
     ...Object.values(project.structureTracks).flatMap((t) => (t.keys || []).map((k) => k.time_s)),
-    ...Object.values(project.viewKeyTracks).flatMap((t) => (t.keys || []).map((k) => k.time_s))
+    ...Object.values(project.viewKeyTracks).flatMap((t) => (t.keys || []).map((k) => k.time_s)),
+    ...Object.values(project.labelKeyTracks ?? {}).flatMap((t) => (t.keys || []).map((k) => k.time_s))
   ]
   if (channelTimes.length && !(typeof raw.duration_s === 'number' && raw.duration_s > 0)) {
     project.duration_s = Math.max(10, ...channelTimes)
@@ -734,6 +753,18 @@ export function serializeAnimationProject(project, structure) {
             view: { ...k.view, ...normalizeFadeSettings(k.view) },
             styleEasing: k.styleEasing,
             styleEasingBezier: k.styleEasingBezier ? [...k.styleEasingBezier] : undefined
+          }))
+        }
+      ])
+    ),
+    labelKeyTracks: Object.fromEntries(
+      Object.entries(project.labelKeyTracks ?? {}).map(([lid, track]) => [
+        lid,
+        {
+          keys: (track.keys ?? []).map((k) => ({
+            id: k.id,
+            time_s: k.time_s,
+            label: { ...k.label, ...normalizeFadeSettings(k.label) }
           }))
         }
       ])

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  captureLabelKeyTracks,
   interpolateChannelsAtTime,
+  labelTracksFromCameraKeys,
   migrateKeyframesToChannelTracks
 } from './channelTracks.js'
 import { viewsApproximatelyEqual } from './keyframeEasing.js'
@@ -320,6 +322,178 @@ test('representation style keys lerp color independently of structure motion', (
   assert.match(hex, /^#[0-9a-f]{6}$/)
   const r = parseInt(hex.slice(1, 3), 16)
   assert.ok(r > 80 && r < 180, `expected mid gray red channel, got ${hex}`)
+})
+
+test('channel playback blends label and measurement settings between camera keys', () => {
+  const pose = cam(1)
+  const label = (size, extras = {}) => ({
+    id: 'lbl',
+    atomIndex: 4,
+    text: 'CA',
+    size,
+    color: '#ffffff',
+    background: '#000000',
+    backgroundOpacity: extras.backgroundOpacity ?? 0.2,
+    padding: extras.padding ?? 2,
+    radius: extras.radius ?? 0,
+    offsetY: extras.offsetY ?? 10,
+    liftDir: extras.liftDir ?? 'up',
+    visible: true,
+    fadeEnabled: false
+  })
+  const measurement = (size, extras = {}) => ({
+    id: 'meas',
+    type: 'distance',
+    atomIndices: [1, 2],
+    size,
+    lineWidth: extras.lineWidth ?? 2,
+    color: '#facc15',
+    background: '#000000',
+    backgroundOpacity: extras.backgroundOpacity ?? 0.2,
+    padding: extras.padding ?? 2,
+    radius: extras.radius ?? 0,
+    offsetY: extras.offsetY ?? 0,
+    liftDir: extras.liftDir ?? 'up',
+    visible: true,
+    fadeEnabled: false
+  })
+  const project = {
+    cameraTrack: {
+      keys: [
+        {
+          id: 'c0',
+          time_s: 0,
+          camera: pose,
+          cameraEasing: 'linear',
+          labels: [label(12)],
+          measurements: [measurement(10)]
+        },
+        {
+          id: 'c1',
+          time_s: 2,
+          camera: pose,
+          cameraEasing: 'linear',
+          labels: [
+            label(24, {
+              backgroundOpacity: 1,
+              padding: 10,
+              radius: 8,
+              offsetY: 30,
+              liftDir: 'right'
+            })
+          ],
+          measurements: [
+            measurement(20, {
+              lineWidth: 6,
+              backgroundOpacity: 1,
+              padding: 10,
+              radius: 8,
+              offsetY: 20,
+              liftDir: 'right'
+            })
+          ]
+        }
+      ]
+    },
+    structureTracks: {},
+    viewKeyTracks: {},
+    viewTracks: []
+  }
+
+  const mid = interpolateChannelsAtTime(project, 1, null, 's1')
+  assert.ok(mid)
+  assert.equal(mid.labels.length, 1)
+  assert.ok(Math.abs(mid.labels[0].size - 18) < 1e-6)
+  assert.ok(Math.abs(mid.labels[0].backgroundOpacity - 0.6) < 1e-6)
+  assert.ok(Math.abs(mid.labels[0].padding - 6) < 1e-6)
+  assert.ok(Math.abs(mid.labels[0].radius - 4) < 1e-6)
+  assert.ok(Math.abs(mid.labels[0].screenDX - 15) < 1e-6)
+  assert.ok(Math.abs(mid.labels[0].screenDY - -5) < 1e-6)
+  assert.equal(mid.measurements.length, 1)
+  assert.ok(Math.abs(mid.measurements[0].size - 15) < 1e-6)
+  assert.ok(Math.abs(mid.measurements[0].lineWidth - 4) < 1e-6)
+  assert.ok(Math.abs(mid.measurements[0].radius - 4) < 1e-6)
+})
+
+test('label tracks sample independently of camera key times', () => {
+  const pose = cam(1)
+  const project = {
+    cameraTrack: {
+      keys: [
+        { id: 'c0', time_s: 0, camera: pose, cameraEasing: 'linear', labels: [], measurements: [] },
+        { id: 'c1', time_s: 4, camera: pose, cameraEasing: 'linear', labels: [], measurements: [] }
+      ]
+    },
+    structureTracks: {},
+    viewKeyTracks: {},
+    labelKeyTracks: {
+      lab: {
+        keys: [
+          {
+            id: 'l0',
+            time_s: 1,
+            label: {
+              id: 'lab',
+              atomIndex: 0,
+              text: 'CA',
+              size: 10,
+              visible: true,
+              fadeEnabled: false
+            }
+          },
+          {
+            id: 'l1',
+            time_s: 3,
+            label: {
+              id: 'lab',
+              atomIndex: 0,
+              text: 'CA',
+              size: 30,
+              visible: true,
+              fadeEnabled: false
+            }
+          }
+        ]
+      }
+    },
+    viewTracks: []
+  }
+  assert.equal(interpolateChannelsAtTime(project, 0.5, null, 's1')?.labels.length ?? 0, 0)
+  const mid = interpolateChannelsAtTime(project, 2, null, 's1')
+  assert.equal(mid?.labels.length, 1)
+  assert.ok(Math.abs((mid?.labels[0].size ?? 0) - 20) < 1e-6)
+})
+
+test('labelTracksFromCameraKeys writes hide keys when a label leaves a later camera key', () => {
+  const tracks = labelTracksFromCameraKeys([
+    { time_s: 0, labels: [{ id: 'a', atomIndex: 0, text: 'CA', visible: true }] },
+    { time_s: 2, labels: [] }
+  ])
+  assert.equal(tracks.a.keys.length, 2)
+  assert.equal(tracks.a.keys[1].label.visible, false)
+})
+
+test('captureLabelKeyTracks writes a new key only when the label changes', () => {
+  const first = captureLabelKeyTracks(
+    {},
+    [{ id: 'a', atomIndex: 0, text: 'CA', size: 12, visible: true }],
+    0
+  )
+  const same = captureLabelKeyTracks(
+    first,
+    [{ id: 'a', atomIndex: 0, text: 'CA', size: 12, visible: true }],
+    2
+  )
+  assert.equal(same.a.keys.length, 1)
+  const changed = captureLabelKeyTracks(
+    same,
+    [{ id: 'a', atomIndex: 0, text: 'CA', size: 18, visible: true }],
+    2
+  )
+  assert.equal(changed.a.keys.length, 2)
+  const hidden = captureLabelKeyTracks(changed, [], 4)
+  assert.equal(hidden.a.keys.length, 3)
+  assert.equal(hidden.a.keys[2].label.visible, false)
 })
 
 test('viewsApproximatelyEqual detects color-only style changes', () => {

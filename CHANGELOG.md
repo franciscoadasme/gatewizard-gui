@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Animation labels:** each label has a timeline row, grouped under **Labels**, showing when it is visible. Fade in and fade out can be edited from that row. Label keys can be selected, moved, duplicated, and deleted like the other timeline keys.
+
 ### Changed
 
 - **Builder lipid picker:** the **Ext** column is now **Amber**. It shows ✓ for the 258 lipids whose parameters ship with the Amber lipid force field (lipid21 / lipid17), and stays blank for the 3770 PACKMOL-Memgen Lipid_ext lipids, which are not part of Amber. Their validity should be checked in the literature. The narrower column leaves more room for the chemical name. Hovering a row or the selected lipid names its parameter source, a selected Lipid_ext lipid shows **PACKMOL-Memgen** after its name, and search matches `amber` or `memgen`.
@@ -30,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Animation safe area:** the guide overlay mutes the area outside the export frame in the dark theme, matching the light theme. The wash stays on the 3D view and no longer covers the timeline, sequence bar, or Representations panel.
 - **Delete atoms and auto-generate:** removing atoms or auto-generating representations keeps the current camera, zoom, and orientation.
 - **Animation labels:** saving a keyframe keeps the label, including a label added before the first key or while a representation track is selected.
+- **Animation labels:** size, opacity, padding, rounding, color, and lift now blend between keyframes. Measurement chips use the same blend.
 
 ## [1.0.16] - 2026-10-30
 

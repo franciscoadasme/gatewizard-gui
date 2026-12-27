@@ -14,6 +14,12 @@
   import { easingBarClass, easingLabel } from '../../lib/animation/easing.js'
   import { nextTimelineZoom, timelineZoomMax } from '../../lib/animation/timelineZoom.js'
   import { viewsApproximatelyEqual } from '../../lib/animation/keyframeEasing.js'
+  import {
+    keysForLabelTrack,
+    labelTimelineRows,
+    labelVisibilitySpans,
+    resolvedLabelTracks
+  } from '../../lib/animation/labelTimeline.js'
   import { EXPORT_ASPECT_PRESETS } from '../../lib/animation/schema.js'
   import {
     coerceExportFormat,
@@ -40,8 +46,20 @@
    *   cameraTrack?: { keys: import('../../lib/animation/channelTracks.js').CameraChannelKey[] }
    *   structureTracks?: Record<string, { keys: import('../../lib/animation/channelTracks.js').StructureChannelKey[] }>
    *   viewKeyTracks?: Record<string, { keys: import('../../lib/animation/channelTracks.js').ViewChannelKey[] }>
+   *   labelKeyTracks?: Record<string, { keys: import('../../lib/animation/channelTracks.js').LabelChannelKey[] }>
    *   viewTracks?: string[]
    *   liveViews?: { id: string, selection?: string, baseSelection?: string, structureId?: string }[]
+   *   liveLabels?: Array<{
+   *     id: string
+   *     text?: string
+   *     fadeEnabled?: boolean
+   *     fadeIn_s?: number
+   *     fadeOut_s?: number
+   *     fadeInEasing?: import('../../lib/animation/easing.js').AnimationEasingKind
+   *     fadeOutEasing?: import('../../lib/animation/easing.js').AnimationEasingKind
+   *     fadeInBezier?: [number, number, number, number]
+   *     fadeOutBezier?: [number, number, number, number]
+   *   }>
    *   structures?: { id?: string, label?: string, path?: string }[]
    *   activeTrack?: { kind: 'camera' } | { kind: 'structure', structureId: string } | { kind: 'view', viewId: string } | null
    *   onActiveTrackChange?: (t: { kind: 'camera' } | { kind: 'structure', structureId: string } | { kind: 'view', viewId: string } | null) => void
@@ -83,6 +101,11 @@
    *     keyframeId: string,
    *     next: import('../../lib/animation/fade.js').AnimationFadeSettings
    *   ) => void
+   *   onLabelFadeChange?: (
+   *     labelId: string,
+   *     keyframeId: string | null,
+   *     next: import('../../lib/animation/fade.js').AnimationFadeSettings
+   *   ) => void
    *   onClose?: () => void
    * }}
    */
@@ -96,8 +119,10 @@
     cameraTrack = { keys: [] },
     structureTracks = {},
     viewKeyTracks = {},
+    labelKeyTracks = {},
     viewTracks = [],
     liveViews = [],
+    liveLabels = [],
     structures = [],
     activeTrack = null,
     onActiveTrackChange,
@@ -132,6 +157,7 @@
     onExportVideo,
     onEasingChange,
     onViewFadeChange,
+    onLabelFadeChange,
     onClose
   } = $props()
 
@@ -140,6 +166,7 @@
   const frameStep = $derived(1 / safeFps)
   const totalFrames = $derived(Math.max(1, Math.round(safeDuration * safeFps)))
   const cameraKeys = $derived([...(cameraTrack?.keys ?? [])].sort((a, b) => a.time_s - b.time_s))
+  const labelTracks = $derived(resolvedLabelTracks(labelKeyTracks, cameraKeys))
   let trackEl = $state(/** @type {HTMLDivElement | null} */ (null))
   let rulerEl = $state(/** @type {HTMLDivElement | null} */ (null))
   let rulerScrollEl = $state(/** @type {HTMLDivElement | null} */ (null))
@@ -160,6 +187,7 @@
   let scrubRaf = 0
   /** @type {Record<string, boolean>} */
   let structureExpanded = $state({})
+  let labelsExpanded = $state(true)
   /** @type {{ x: number, y: number, keyframeId: string } | null} */
   let contextMenu = $state(null)
   /** @type {{ x: number, y: number, time_s: number } | null} */
@@ -427,6 +455,7 @@
     if (!ref) return ''
     if (ref.channel.kind === 'structure') return `s:${ref.channel.structureId}`
     if (ref.channel.kind === 'view') return `v:${ref.channel.viewId}`
+    if (ref.channel.kind === 'label') return `l:${ref.channel.labelId}`
     return 'camera'
   }
 
@@ -766,6 +795,10 @@
   let selectedSegment = $state(null)
   /** @type {{ viewId: string, keyframeId: string } | null} */
   let selectedFade = $state(null)
+  /** @type {{ labelId: string, keyframeId: string | null } | null} */
+  let selectedLabelFade = $state(null)
+  /** @type {{ x: number, y: number, labelId: string, keyframeId: string | null } | null} */
+  let labelMenu = $state(null)
 
   /** @param {string} structureId */
   function structureLabel(structureId) {
@@ -828,7 +861,7 @@
   })
 
   /**
-   * @typedef {{ id: string, time_s: number, label: string, channel: { kind: 'camera' } | { kind: 'structure', structureId: string } | { kind: 'view', viewId: string } }} TimelineKeyRef
+   * @typedef {{ id: string, time_s: number, label: string, channel: { kind: 'camera' } | { kind: 'structure', structureId: string } | { kind: 'view', viewId: string } | { kind: 'label', labelId: string } }} TimelineKeyRef
    */
 
   const allTimelineKeys = $derived.by(() => {
@@ -859,6 +892,16 @@
           time_s: k.time_s,
           label: `${trackLabel(vid)} · ${k.time_s.toFixed(2)}s`,
           channel: { kind: 'view', viewId: vid }
+        })
+      }
+    }
+    for (const [lid, tr] of Object.entries(labelTracks || {})) {
+      for (const k of tr.keys || []) {
+        out.push({
+          id: k.id,
+          time_s: k.time_s,
+          label: `${k.label?.text || lid} · ${k.time_s.toFixed(2)}s`,
+          channel: { kind: 'label', labelId: lid }
         })
       }
     }
@@ -988,6 +1031,37 @@
     return { kf: key, view: key.view, viewId: selectedFade.viewId }
   })
 
+  const labelRows = $derived(labelTimelineRows(labelTracks, liveLabels))
+
+  const selectedLabelFadeInfo = $derived.by(() => {
+    if (!selectedLabelFade) return null
+    if (selectedLabelFade.labelId === '*') {
+      const first = labelRows[0]
+      const live = liveLabels.find((lab) => lab.id === first?.id)
+      const keyed = keysForLabelTrack(labelTracks, first?.id ?? '').at(-1)?.label
+      return {
+        labelId: '*',
+        keyframeId: null,
+        text: 'Labels',
+        fade: keyed ?? live ?? {}
+      }
+    }
+    const keys = keysForLabelTrack(labelTracks, selectedLabelFade.labelId)
+    const key = selectedLabelFade.keyframeId
+      ? keys.find((item) => item.id === selectedLabelFade.keyframeId)
+      : keys[keys.length - 1]
+    const keyed = key?.label
+    const live = liveLabels.find((lab) => lab.id === selectedLabelFade.labelId)
+    const fade = keyed ?? live
+    if (!fade) return null
+    return {
+      labelId: selectedLabelFade.labelId,
+      keyframeId: selectedLabelFade.keyframeId,
+      text: fade.text || live?.text || selectedLabelFade.labelId,
+      fade
+    }
+  })
+
   /** @param {string} id */
   function timelineKeyById(id) {
     return allTimelineKeys.find((k) => k.id === id) ?? null
@@ -1059,6 +1133,32 @@
   }
 
   /**
+   * @param {string} labelId
+   * @param {string | null} keyframeId
+   */
+  function openLabelFade(labelId, keyframeId) {
+    selectedSegment = null
+    selectedFade = null
+    selectedLabelFade = { labelId, keyframeId }
+    labelMenu = null
+  }
+
+  function closeLabelFade() {
+    selectedLabelFade = null
+  }
+
+  /**
+   * @param {MouseEvent} event
+   * @param {string} labelId
+   * @param {string | null} keyframeId
+   */
+  function openLabelMenu(event, labelId, keyframeId) {
+    event.preventDefault()
+    event.stopPropagation()
+    labelMenu = { x: event.clientX, y: event.clientY, labelId, keyframeId }
+  }
+
+  /**
    * @param {'camera' | 'motion' | 'style'} channel
    * @param {string | null} [structureId]
    * @param {string | null} [viewId]
@@ -1082,6 +1182,14 @@
     const hit = timelineKeyById(contextMenu.keyframeId)
     if (!hit || hit.channel.kind !== 'view') return
     openViewFade(hit.channel.viewId, hit.id)
+  }
+
+  function menuLabelFade() {
+    if (!contextMenu) return
+    const hit = timelineKeyById(contextMenu.keyframeId)
+    if (!hit || hit.channel.kind !== 'label') return
+    openLabelFade(hit.channel.labelId, hit.id)
+    closeContextMenu()
   }
 
   const contextMenuEasingOptions = $derived.by(() => {
@@ -1113,6 +1221,11 @@
   const contextMenuIsViewKey = $derived.by(() => {
     if (!contextMenu) return false
     return timelineKeyById(contextMenu.keyframeId)?.channel.kind === 'view'
+  })
+
+  const contextMenuIsLabelKey = $derived.by(() => {
+    if (!contextMenu) return false
+    return timelineKeyById(contextMenu.keyframeId)?.channel.kind === 'label'
   })
 
   /**
@@ -1717,6 +1830,95 @@
       onscroll={() => syncScroll(trackScrollEl, rulerScrollEl)}
     >
       <div class="min-w-full space-y-0.5" style="width: {zoom * 100}%">
+        {#if labelRows.length}
+          <div class="flex gap-2">
+            <div class="{laneLabelClass} flex w-24 items-start gap-0.5 pt-0.5">
+              <button
+                type="button"
+                class="shrink-0 rounded px-0.5 text-[10px] text-neutral-500 hover:bg-neutral-200/80 dark:hover:bg-neutral-800"
+                title={labelsExpanded ? 'Collapse labels' : 'Expand labels'}
+                onclick={() => (labelsExpanded = !labelsExpanded)}
+              >
+                {labelsExpanded ? '▾' : '▸'}
+              </button>
+              <button
+                type="button"
+                class="min-w-0 flex-1 truncate text-left text-[10px] font-medium text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300"
+                title="Labels — click to edit fade for every label"
+                onclick={() => openLabelFade('*', null)}
+                oncontextmenu={(e) => openLabelMenu(e, '*', null)}
+              >
+                Labels
+              </button>
+            </div>
+            <!-- svelte-ignore a11y_no_static_element_interactions -->
+            <div
+              class="relative h-5 min-w-0 flex-1 {exporting ? '' : 'cursor-pointer'}"
+              onpointerdown={onLanePointerDown}
+            ></div>
+          </div>
+          {#if labelsExpanded}
+            {#each labelRows as row (row.id)}
+              {@const keys = keysForLabelTrack(labelTracks, row.id)}
+              {@const spans = labelVisibilitySpans(keys, safeDuration)}
+              <div class="flex gap-2">
+                <button
+                  type="button"
+                  class="{laneLabelClass} w-24 truncate pt-0.5 pl-4 text-left font-mono text-[10px] text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300"
+                  title="{row.text} — click to edit fade"
+                  onclick={() => openLabelFade(row.id, keys[keys.length - 1]?.id ?? null)}
+                  oncontextmenu={(e) => openLabelMenu(e, row.id, keys[keys.length - 1]?.id ?? null)}
+                >
+                  {row.text}
+                </button>
+                <!-- svelte-ignore a11y_no_static_element_interactions -->
+                <div
+                  class="relative h-5 min-w-0 flex-1 {exporting ? '' : 'cursor-pointer'}"
+                  onpointerdown={onLanePointerDown}
+                >
+                  {#each spans as span, spanIndex (`${row.id}-${span.kind}-${spanIndex}`)}
+                    {@const left = pct(span.start)}
+                    {@const width = Math.max(0.4, pct(span.end) - left)}
+                    <div
+                      class="pointer-events-none absolute top-1/2 h-2.5 -translate-y-1/2 rounded-full {span.kind ===
+                      'hold'
+                        ? 'bg-sky-500/80'
+                        : 'bg-sky-400/40'}"
+                      style="left: {left}%; width: {width}%"
+                      title="{row.text} · {span.kind === 'hold'
+                        ? 'visible'
+                        : span.kind === 'fadeIn'
+                          ? 'fade in'
+                          : 'fade out'}"
+                    ></div>
+                  {/each}
+                  {#each keys as kf (kf.id)}
+                    {@const left = pct(kf.time_s)}
+                    {@const dragging = draggingId === kf.id}
+                    <button
+                      type="button"
+                      data-keyframe={kf.id}
+                      class="absolute top-1/2 z-10 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-sky-950/30 transition-transform {dragging
+                        ? 'scale-125 cursor-grabbing bg-sky-200'
+                        : exporting
+                          ? 'cursor-default'
+                          : 'cursor-grab hover:scale-110'} bg-sky-400 hover:bg-sky-300 {keySelectedClass(
+                        kf.id
+                      )}"
+                      style="left: {left}%"
+                      title="{row.text} · {snapTime(kf.time_s).toFixed(
+                        3
+                      )}s — drag to move, right-click to edit"
+                      onpointerdown={(e) => onKeyframePointerDown(e, kf.id)}
+                      onclick={(e) => onKeyframeClick(e, kf.id)}
+                      oncontextmenu={(e) => openKeyframeMenu(e, kf.id)}
+                    ></button>
+                  {/each}
+                </div>
+              </div>
+            {/each}
+          {/if}
+        {/if}
         {#each structureRowIds as structureId (structureId)}
           {@const structKeys = [...(structureTracks?.[structureId]?.keys ?? [])].sort(
             (a, b) => a.time_s - b.time_s
@@ -2017,6 +2219,14 @@
         onclick={menuViewFade}>Fade settings…</button
       >
     {/if}
+    {#if contextMenuIsLabelKey}
+      <button
+        type="button"
+        role="menuitem"
+        class="block w-full px-3 py-1.5 text-left hover:bg-neutral-100 dark:hover:bg-neutral-800"
+        onclick={menuLabelFade}>Fade settings…</button
+      >
+    {/if}
     <button
       type="button"
       role="menuitem"
@@ -2122,6 +2332,23 @@
   {/key}
 {/if}
 
+{#if labelMenu}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="fixed inset-0 z-[199]" onpointerdown={() => (labelMenu = null)}></div>
+  <div
+    role="menu"
+    class="fixed z-[200] min-w-36 rounded-md border border-neutral-300 bg-white py-1 text-xs text-neutral-800 shadow-xl dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200"
+    style="left:{labelMenu.x}px;top:{labelMenu.y}px"
+  >
+    <button
+      type="button"
+      role="menuitem"
+      class="block w-full px-3 py-1.5 text-left hover:bg-neutral-100 dark:hover:bg-neutral-800"
+      onclick={() => openLabelFade(labelMenu.labelId, labelMenu.keyframeId)}>Fade settings…</button
+    >
+  </div>
+{/if}
+
 {#if selectedFadeInfo && onViewFadeChange}
   {#key `${selectedFadeInfo.viewId}:${selectedFadeInfo.kf.id}`}
     <AnimationFadeEditor
@@ -2135,6 +2362,24 @@
       fadeOutBezier={selectedFadeInfo.view.fadeOutBezier ?? null}
       onChange={(next) => onViewFadeChange(selectedFadeInfo.viewId, selectedFadeInfo.kf.id, next)}
       onClose={closeViewFade}
+    />
+  {/key}
+{/if}
+
+{#if selectedLabelFadeInfo && onLabelFadeChange}
+  {#key `${selectedLabelFadeInfo.labelId}:${selectedLabelFadeInfo.keyframeId ?? 'live'}`}
+    <AnimationFadeEditor
+      itemLabel="{selectedLabelFadeInfo.text} fade"
+      fadeEnabled={selectedLabelFadeInfo.fade.fadeEnabled}
+      fadeIn_s={selectedLabelFadeInfo.fade.fadeIn_s}
+      fadeOut_s={selectedLabelFadeInfo.fade.fadeOut_s}
+      fadeInEasing={selectedLabelFadeInfo.fade.fadeInEasing}
+      fadeOutEasing={selectedLabelFadeInfo.fade.fadeOutEasing}
+      fadeInBezier={selectedLabelFadeInfo.fade.fadeInBezier ?? null}
+      fadeOutBezier={selectedLabelFadeInfo.fade.fadeOutBezier ?? null}
+      onChange={(next) =>
+        onLabelFadeChange(selectedLabelFadeInfo.labelId, selectedLabelFadeInfo.keyframeId, next)}
+      onClose={closeLabelFade}
     />
   {/key}
 {/if}

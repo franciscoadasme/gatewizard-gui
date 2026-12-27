@@ -187,7 +187,7 @@ function interpolateMeasurement(a, b, t) {
  * @param {number} rawT
  * @param {number} segmentDuration
  */
-function interpolateLabels(a, b, localT, rawT, segmentDuration) {
+export function interpolateLabels(a, b, localT, rawT, segmentDuration) {
   const fromMap = labelsById(a)
   const toMap = labelsById(b)
   const out = []
@@ -219,7 +219,7 @@ function interpolateLabels(a, b, localT, rawT, segmentDuration) {
  * @param {number} rawT
  * @param {number} segmentDuration
  */
-function interpolateMeasurements(a, b, localT, rawT, segmentDuration) {
+export function interpolateMeasurements(a, b, localT, rawT, segmentDuration) {
   const fromMap = measurementsById(a)
   const toMap = measurementsById(b)
   const out = []

@@ -129,7 +129,9 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
   import {
     upsertChannelKey,
     findChannelSegment,
-    migrateKeyframesToChannelTracks
+    migrateKeyframesToChannelTracks,
+    captureLabelKeyTracks,
+    labelTracksFromCameraKeys
   } from '../lib/animation/channelTracks.js'
   import {
     applySceneSettings,
@@ -7792,12 +7794,18 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       for (const v of persistViews) {
         registerViewTrack(animProject, String(v.id), persistIds)
       }
+      const existingLabelTracks =
+        animProject.labelKeyTracks && Object.keys(animProject.labelKeyTracks).length
+          ? animProject.labelKeyTracks
+          : labelTracksFromCameraKeys(cameraTrack.keys)
+      const labelKeyTracks = captureLabelKeyTracks(existingLabelTracks, snap.labels, time_s)
       animProject = {
         ...animProject,
         structures: structuresMetaForSave(),
         cameraTrack,
         structureTracks,
-        viewKeyTracks
+        viewKeyTracks,
+        labelKeyTracks
       }
       syncProjectViewTracks(animProject)
       animProject = { ...animProject }
@@ -7812,8 +7820,15 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     if (
       animProject.cameraTrack?.keys?.length ||
       Object.keys(animProject.structureTracks || {}).length ||
-      Object.keys(animProject.viewKeyTracks || {}).length
+      Object.keys(animProject.viewKeyTracks || {}).length ||
+      Object.keys(animProject.labelKeyTracks || {}).length
     ) {
+      if (!animProject.labelKeyTracks || !Object.keys(animProject.labelKeyTracks).length) {
+        animProject = {
+          ...animProject,
+          labelKeyTracks: labelTracksFromCameraKeys(animProject.cameraTrack?.keys)
+        }
+      }
       return
     }
     if (animProject.keyframes?.length) {
@@ -7825,7 +7840,8 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
         ...animProject,
         cameraTrack: animProject.cameraTrack ?? { keys: [] },
         structureTracks: animProject.structureTracks ?? {},
-        viewKeyTracks: animProject.viewKeyTracks ?? {}
+        viewKeyTracks: animProject.viewKeyTracks ?? {},
+        labelKeyTracks: animProject.labelKeyTracks ?? {}
       }
     }
   }
@@ -7863,7 +7879,8 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       keyframes: [],
       cameraTrack: { keys: [] },
       structureTracks: {},
-      viewKeyTracks: {}
+      viewKeyTracks: {},
+      labelKeyTracks: {}
     }
     logEvent('info', 'view', 'Cleared animation keys', 'Duration and FPS stayed. Capture to start over.')
   }
@@ -8001,6 +8018,52 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     applyAnimFrame(animPlayhead)
   }
 
+  /**
+   * @param {string} labelId
+   * @param {string | null} keyframeId
+   * @param {import('../lib/animation/fade.js').AnimationFadeSettings} next
+   */
+  function onAnimLabelFadeChange(labelId, _keyframeId, next) {
+    const applyFade = (lab) =>
+      labelId === '*' || lab.id === labelId ? { ...lab, ...next } : lab
+    atomLabels = atomLabels.map(applyFade)
+    const keys = [...(animProject.cameraTrack?.keys ?? [])]
+    let changed = false
+    for (let i = 0; i < keys.length; i++) {
+      const labels = keys[i].labels ?? []
+      if (!labels.some((lab) => labelId === '*' || lab.id === labelId)) continue
+      keys[i] = { ...keys[i], labels: labels.map(applyFade) }
+      changed = true
+    }
+    const sourceTracks =
+      animProject.labelKeyTracks && Object.keys(animProject.labelKeyTracks).length
+        ? animProject.labelKeyTracks
+        : labelTracksFromCameraKeys(keys)
+    /** @type {Record<string, { keys: Array<{ id: string, time_s: number, label: Record<string, unknown> }> }>} */
+    const labelKeyTracks = {}
+    for (const [id, track] of Object.entries(sourceTracks ?? {})) {
+      if (labelId !== '*' && id !== labelId) {
+        labelKeyTracks[id] = track
+        continue
+      }
+      labelKeyTracks[id] = {
+        keys: (track.keys ?? []).map((key) => ({
+          ...key,
+          label: { ...key.label, ...next }
+        }))
+      }
+      changed = true
+    }
+    if (changed) {
+      animProject = {
+        ...animProject,
+        cameraTrack: { keys },
+        labelKeyTracks
+      }
+    }
+    if (animChannelKeyCount(animProject)) applyAnimFrame(animPlayhead)
+  }
+
   /** @param {string} id */
   function findChannelKeyById(id) {
     for (const k of animProject.cameraTrack?.keys ?? []) {
@@ -8016,6 +8079,11 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
         if (k.id === id) return { channel: { kind: 'view', viewId: vid }, key: k }
       }
     }
+    for (const [lid, track] of Object.entries(animProject.labelKeyTracks ?? {})) {
+      for (const k of track.keys ?? []) {
+        if (k.id === id) return { channel: { kind: 'label', labelId: lid }, key: k }
+      }
+    }
     const legacy = animProject.keyframes?.find((k) => k.id === id)
     if (legacy) return { channel: { kind: 'camera' }, key: { ...legacy, time_s: legacy.time_s } }
     return null
@@ -8026,6 +8094,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     let n = project.cameraTrack?.keys?.length ?? 0
     for (const t of Object.values(project.structureTracks ?? {})) n += t.keys?.length ?? 0
     for (const t of Object.values(project.viewKeyTracks ?? {})) n += t.keys?.length ?? 0
+    for (const t of Object.values(project.labelKeyTracks ?? {})) n += t.keys?.length ?? 0
     return n || (project.keyframes?.length ?? 0)
   }
 
@@ -8048,6 +8117,12 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       viewKeyTracks: Object.fromEntries(
         Object.entries(project.viewKeyTracks ?? {}).map(([vid, t]) => [
           vid,
+          { keys: (t.keys ?? []).filter((k) => k.id !== id) }
+        ])
+      ),
+      labelKeyTracks: Object.fromEntries(
+        Object.entries(project.labelKeyTracks ?? {}).map(([lid, t]) => [
+          lid,
           { keys: (t.keys ?? []).filter((k) => k.id !== id) }
         ])
       ),
@@ -8075,6 +8150,12 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       viewKeyTracks: Object.fromEntries(
         Object.entries(project.viewKeyTracks ?? {}).map(([vid, t]) => [
           vid,
+          { keys: mapKeys(t.keys) }
+        ])
+      ),
+      labelKeyTracks: Object.fromEntries(
+        Object.entries(project.labelKeyTracks ?? {}).map(([lid, t]) => [
+          lid,
           { keys: mapKeys(t.keys) }
         ])
       )
@@ -8110,6 +8191,16 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
         viewKeyTracks: {
           ...project.viewKeyTracks,
           [vid]: { keys: upsertChannelKey(project.viewKeyTracks?.[vid]?.keys ?? [], key) }
+        }
+      }
+    }
+    if (channel.kind === 'label' && channel.labelId) {
+      const lid = channel.labelId
+      return {
+        ...project,
+        labelKeyTracks: {
+          ...project.labelKeyTracks,
+          [lid]: { keys: upsertChannelKey(project.labelKeyTracks?.[lid]?.keys ?? [], key) }
         }
       }
     }
@@ -12179,8 +12270,10 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       cameraTrack={animProject.cameraTrack}
       structureTracks={animProject.structureTracks}
       viewKeyTracks={animProject.viewKeyTracks}
+      labelKeyTracks={animProject.labelKeyTracks}
       viewTracks={animProject.viewTracks ?? []}
       liveViews={views}
+      liveLabels={atomLabels}
       structures={structures.length ? structures : (animProject.structures ?? [])}
       activeTrack={animActiveTrack}
       onActiveTrackChange={(t) => (animActiveTrack = t)}
@@ -12196,6 +12289,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       onClearKeyframes={onAnimClearKeyframes}
       onEasingChange={onAnimEasingChange}
       onViewFadeChange={onAnimViewFadeChange}
+      onLabelFadeChange={onAnimLabelFadeChange}
       onCaptureKeyframe={onAnimCaptureKeyframe}
       workingDir={workingDir}
       outputFolder={animProject.outputFolder}
