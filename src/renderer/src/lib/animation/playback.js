@@ -1,7 +1,11 @@
 import { applyCameraPose } from './cameraPose.js'
 import { mainViewerFramingAnchor } from '../../components/viewer/CameraRig.svelte'
 import { interpolateAtTime } from './interpolate.js'
-import { interpolateChannelsAtTime, projectHasChannelTracks } from './channelTracks.js'
+import {
+  hideLiveViewsOutsideSample,
+  interpolateChannelsAtTime,
+  projectHasChannelTracks
+} from './channelTracks.js'
 import {
   applySceneSettings,
   deserializeAtomLabels,
@@ -277,7 +281,7 @@ function applyViewsFromChannelState(ctx, state) {
       result.push(deserializeView(sv, ctx.structureCtx))
     }
   }
-  // Keep live views that are not in the animation track set
+  // Keep live views that are not in the sample, but hide them until a key shows them.
   for (const live of liveViews) {
     if (live._isSelHighlight) {
       result.push(live)
@@ -287,6 +291,7 @@ function applyViewsFromChannelState(ctx, state) {
       result.push(live)
     }
   }
+  hideLiveViewsOutsideSample(result, nextViews)
   // Always publish a new array so canvas props (getColor / colorRevision) refresh each sample.
   if (styleTouched || viewListNeedsReplace(liveViews, result) || nextViews.length) {
     ctx.setViews([...result])

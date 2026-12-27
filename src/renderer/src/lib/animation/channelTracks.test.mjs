@@ -2,12 +2,16 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   captureLabelKeyTracks,
+  captureViewReplacementKeys,
+  hideLiveViewsOutsideSample,
   interpolateChannelsAtTime,
   labelTracksFromCameraKeys,
-  migrateKeyframesToChannelTracks
+  migrateKeyframesToChannelTracks,
+  previousAnimationBeat,
+  serializedViewsForAnimationCapture
 } from './channelTracks.js'
+import { serializeAnimationProject, normalizeProject } from './schema.js'
 import { viewsApproximatelyEqual } from './keyframeEasing.js'
-import { normalizeProject } from './schema.js'
 import { animExportFrameTime } from './timelinePlayhead.js'
 import { syncProjectViewTracks } from './tracks.js'
 
@@ -494,6 +498,121 @@ test('captureLabelKeyTracks writes a new key only when the label changes', () =>
   const hidden = captureLabelKeyTracks(changed, [], 4)
   assert.equal(hidden.a.keys.length, 3)
   assert.equal(hidden.a.keys[2].label.visible, false)
+})
+
+function replacementProject() {
+  const points = solidView('points', '#ffffff', {
+    selection: 'all',
+    baseSelection: 'all',
+    representation: { type: 'points' }
+  })
+  const cartoon = solidView('cartoon', '#88aaff', {
+    selection: 'protein',
+    baseSelection: 'protein',
+    representation: { type: 'cartoon' }
+  })
+  let viewKeyTracks = {
+    points: {
+      keys: [{ id: 'p0', time_s: 0, view: points, styleEasing: 'linear' }]
+    }
+  }
+  let n = 0
+  viewKeyTracks = captureViewReplacementKeys(viewKeyTracks, [cartoon], 5, 0, () => `k${++n}`)
+  return {
+    cameraTrack: {
+      keys: [
+        { id: 'c0', time_s: 0, camera: cam(1), cameraEasing: 'linear' },
+        { id: 'c1', time_s: 5, camera: cam(1), cameraEasing: 'linear' }
+      ]
+    },
+    structureTracks: {},
+    viewKeyTracks,
+    viewTracks: ['points', 'cartoon'],
+    keyframes: [],
+    duration_s: 10,
+    fps: 30,
+    name: 'blend'
+  }
+}
+
+test('auto-generate capture hides the replaced view and backfills the new one', () => {
+  const project = replacementProject()
+  const pointKeys = project.viewKeyTracks.points.keys
+  const cartoonKeys = project.viewKeyTracks.cartoon.keys
+  assert.equal(pointKeys.length, 2)
+  assert.equal(pointKeys[1].time_s, 5)
+  assert.equal(pointKeys[1].view.visible, false)
+  assert.equal(pointKeys[1].view.opacity, 0)
+  assert.equal(cartoonKeys.length, 2)
+  assert.equal(cartoonKeys[0].time_s, 0)
+  assert.equal(cartoonKeys[0].view.visible, false)
+  assert.equal(cartoonKeys[0].view.opacity, 0)
+  assert.equal(cartoonKeys[1].time_s, 5)
+  assert.equal(cartoonKeys[1].view.visible, true)
+})
+
+test('shown-to-hidden representations crossfade across the whole segment', () => {
+  const project = replacementProject()
+  const at0 = interpolateChannelsAtTime(project, 0, null, 's1')
+  const mid = interpolateChannelsAtTime(project, 2.5, null, 's1')
+  const at5 = interpolateChannelsAtTime(project, 5, null, 's1')
+  assert.ok(at0 && mid && at5)
+  const shown = (state, id) => state.views.find((view) => view.id === id)
+  assert.equal(shown(at0, 'points')?.visible, true)
+  assert.ok((shown(at0, 'points')?.opacity ?? 0) > 0.99)
+  assert.ok((shown(at0, 'cartoon')?.opacity ?? 1) < 0.01)
+  assert.ok((shown(mid, 'points')?.opacity ?? 0) > 0.2)
+  assert.ok((shown(mid, 'points')?.opacity ?? 1) < 0.8)
+  assert.ok((shown(mid, 'cartoon')?.opacity ?? 0) > 0.2)
+  assert.ok((shown(mid, 'cartoon')?.opacity ?? 1) < 0.8)
+  assert.ok((shown(at5, 'points')?.opacity ?? 1) < 0.01)
+  assert.equal(shown(at5, 'cartoon')?.visible, true)
+  assert.ok((shown(at5, 'cartoon')?.opacity ?? 0) > 0.99)
+})
+
+test('playback hides a live generated view that is absent from the sample', () => {
+  const live = [
+    { id: 'cartoon', visible: true, opacity: 1 },
+    { id: 'sel', visible: true, opacity: 1, _isSelHighlight: true }
+  ]
+  hideLiveViewsOutsideSample(live, [{ id: 'points' }])
+  assert.equal(live[0].visible, false)
+  assert.equal(live[0].opacity, 0)
+  assert.equal(live[1].visible, true)
+  const restored = serializedViewsForAnimationCapture(
+    live,
+    [{ id: 'cartoon', visible: false, opacity: 0, representation: { type: 'cartoon' } }],
+    {}
+  )
+  assert.equal(restored[0].visible, true)
+  assert.equal(restored[0].opacity, 1)
+})
+
+test('serialize and load keep replaced and generated representation tracks', () => {
+  const project = replacementProject()
+  const saved = serializeAnimationProject(project, { path: 'x.pdb', topology: null })
+  const loaded = normalizeProject(saved)
+  assert.ok(loaded.viewTracks.includes('points'))
+  assert.ok(loaded.viewTracks.includes('cartoon'))
+  assert.equal(loaded.viewKeyTracks.points.keys.length, 2)
+  assert.equal(loaded.viewKeyTracks.cartoon.keys.length, 2)
+  assert.equal(loaded.viewKeyTracks.points.keys[1].view.opacity, 0)
+  assert.equal(loaded.viewKeyTracks.cartoon.keys[0].view.opacity, 0)
+  const before = interpolateChannelsAtTime(project, 2.5, null, 's1')
+  const after = interpolateChannelsAtTime(loaded, 2.5, null, 's1')
+  assert.ok(before && after)
+  assert.equal(after.views.length, before.views.length)
+  for (const view of before.views) {
+    const loadedView = after.views.find((item) => item.id === view.id)
+    assert.ok(loadedView)
+    assert.ok(Math.abs((loadedView.opacity ?? 0) - (view.opacity ?? 0)) < 1e-6)
+  }
+})
+
+test('previousAnimationBeat finds the latest key before the playhead', () => {
+  const project = replacementProject()
+  assert.equal(previousAnimationBeat(project, 5), 0)
+  assert.equal(previousAnimationBeat(project, 0), null)
 })
 
 test('viewsApproximatelyEqual detects color-only style changes', () => {

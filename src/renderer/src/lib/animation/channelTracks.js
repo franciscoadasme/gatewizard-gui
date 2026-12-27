@@ -13,7 +13,7 @@ import {
   interpolateView
 } from './interpolate.js'
 import { lerpPatches, normalizeCoordPatch } from '../viewer/workingCoords.js'
-import { overlaysApproximatelyEqual } from './keyframeEasing.js'
+import { overlaysApproximatelyEqual, viewsApproximatelyEqual } from './keyframeEasing.js'
 
 /**
  * @typedef {{
@@ -670,12 +670,16 @@ export function interpolateChannelsAtTime(
     if (!seg) continue
     const fromV = seg.from.view
     const toV = seg.to.view
+    const showHideBlend =
+      seg.from !== seg.to && viewIsShown(fromV) !== viewIsShown(toV)
     const fadeFactor =
       seg.from === seg.to
         ? fromV.visible === false
           ? 0
           : 1
-        : computeOverlayOpacity(fromV, toV, seg.rawT, seg.segmentDuration)
+        : showHideBlend
+          ? 1
+          : computeOverlayOpacity(fromV, toV, seg.rawT, seg.segmentDuration)
     /** @type {import('./schema.js').SerializedView} */
     let styled
     if (seg.from === seg.to) {
@@ -711,4 +715,164 @@ export function interpolateChannelsAtTime(
     ...(Object.keys(coordPatches).length ? { coordPatches } : {}),
     ...(trajFrame != null ? { trajFrame } : {})
   }
+}
+
+/** @param {import('./schema.js').SerializedView | null | undefined} view */
+export function viewIsShown(view) {
+  return !!view && view.visible !== false && (typeof view.opacity !== 'number' || view.opacity > 0.001)
+}
+
+/**
+ * @param {import('./schema.js').SerializedView} view
+ * @returns {import('./schema.js').SerializedView}
+ */
+export function hiddenViewSnapshot(view) {
+  return { ...JSON.parse(JSON.stringify(view)), visible: false, opacity: 0 }
+}
+
+/**
+ * Latest keyed time strictly before `time_s`, ignoring merges within 0.05s.
+ * @param {import('./schema.js').AnimationProject | null | undefined} project
+ * @param {number} time_s
+ * @returns {number | null}
+ */
+export function previousAnimationBeat(project, time_s) {
+  if (!project) return null
+  let best = /** @type {number | null} */ (null)
+  /** @param {number | undefined} t */
+  const consider = (t) => {
+    if (typeof t !== 'number' || !Number.isFinite(t)) return
+    if (t >= time_s - 0.05) return
+    if (best == null || t > best) best = t
+  }
+  for (const key of project.cameraTrack?.keys ?? []) consider(key.time_s)
+  for (const track of Object.values(project.structureTracks ?? {})) {
+    for (const key of track?.keys ?? []) consider(key.time_s)
+  }
+  for (const track of Object.values(project.viewKeyTracks ?? {})) {
+    for (const key of track?.keys ?? []) consider(key.time_s)
+  }
+  for (const track of Object.values(project.labelKeyTracks ?? {})) {
+    for (const key of track?.keys ?? []) consider(key.time_s)
+  }
+  return best
+}
+
+/**
+ * Stamp live representation keys, hide tracks that left the scene, and backfill
+ * a hidden key so a newly captured view can blend in from the previous beat.
+ * @param {Record<string, { keys?: Array<{ id: string, time_s: number, view: import('./schema.js').SerializedView, styleEasing?: string }> }>} viewKeyTracks
+ * @param {import('./schema.js').SerializedView[]} liveViews
+ * @param {number} time_s
+ * @param {number | null} previousBeat
+ * @param {() => string} [makeId]
+ */
+export function captureViewReplacementKeys(
+  viewKeyTracks,
+  liveViews,
+  time_s,
+  previousBeat,
+  makeId = () => crypto.randomUUID()
+) {
+  /** @type {Record<string, { keys: any[] }>} */
+  const next = { ...(viewKeyTracks ?? {}) }
+  const liveIds = new Set((liveViews ?? []).map((view) => String(view.id)))
+
+  for (const sv of liveViews ?? []) {
+    const vid = String(sv.id)
+    let keys = [...(next[vid]?.keys ?? [])]
+    const prevKey = previousKeyAtTime(keys, time_s)
+    if (!prevKey && previousBeat != null && previousBeat < time_s - 0.05) {
+      keys = upsertChannelKey(keys, {
+        id: makeId(),
+        time_s: previousBeat,
+        view: hiddenViewSnapshot(sv),
+        styleEasing: 'linear'
+      })
+    }
+    const prior = previousKeyAtTime(keys, time_s)
+    const styleChanged = !prior?.view || !viewsApproximatelyEqual(prior.view, sv)
+    const showHide =
+      !!prior?.view && viewIsShown(prior.view) !== viewIsShown(sv)
+    keys = upsertChannelKey(keys, {
+      id: makeId(),
+      time_s,
+      view: JSON.parse(JSON.stringify(sv)),
+      styleEasing: showHide
+        ? 'linear'
+        : styleChanged
+          ? (prior?.styleEasing ?? DEFAULT_EASING_KIND)
+          : 'linear'
+    })
+    next[vid] = { keys }
+  }
+
+  for (const [vid, track] of Object.entries(next)) {
+    if (liveIds.has(vid)) continue
+    const keys = [...(track?.keys ?? [])]
+    const prevKey = previousKeyAtTime(keys, time_s)
+    if (!prevKey?.view) continue
+    next[vid] = {
+      keys: upsertChannelKey(keys, {
+        id: makeId(),
+        time_s,
+        view: hiddenViewSnapshot(prevKey.view),
+        styleEasing: 'linear'
+      })
+    }
+  }
+
+  return next
+}
+
+/**
+ * Hide live views that the current animation sample does not include.
+ * Selection highlights stay visible.
+ * @param {Array<Record<string, unknown>>} liveViews
+ * @param {Array<{ id?: unknown }>} sampledViews
+ */
+export function hideLiveViewsOutsideSample(liveViews, sampledViews) {
+  const sampled = new Set((sampledViews ?? []).map((view) => String(view.id)))
+  for (const live of liveViews ?? []) {
+    if (live._isSelHighlight) continue
+    if (sampled.has(String(live.id))) {
+      delete live._animHiddenBySample
+      continue
+    }
+    const shown = live.visible !== false && (typeof live.opacity !== 'number' || live.opacity > 0.001)
+    if (shown) {
+      live._animCaptureVisible = true
+      live._animCaptureOpacity = typeof live.opacity === 'number' ? live.opacity : 1
+    }
+    live._animHiddenBySample = true
+    live.visible = false
+    live.opacity = 0
+  }
+  return liveViews
+}
+
+/**
+ * Unkeyed views hidden only by playback still capture as the representation
+ * the user generated, so a later Capture can blend them in.
+ * @param {Array<Record<string, unknown>>} liveViews
+ * @param {import('./schema.js').SerializedView[]} serializedViews
+ * @param {Record<string, { keys?: unknown[] }> | null | undefined} viewKeyTracks
+ */
+export function serializedViewsForAnimationCapture(liveViews, serializedViews, viewKeyTracks) {
+  const liveById = new Map((liveViews ?? []).map((view) => [String(view.id), view]))
+  return (serializedViews ?? []).map((sv) => {
+    const id = String(sv.id)
+    const keyed = (viewKeyTracks?.[id]?.keys?.length ?? 0) > 0
+    const live = liveById.get(id)
+    if (keyed || !live?._animHiddenBySample) return sv
+    const opacity =
+      typeof live._animCaptureOpacity === 'number' && live._animCaptureOpacity > 0.001
+        ? live._animCaptureOpacity
+        : 1
+    return {
+      ...sv,
+      visible: live._animCaptureVisible !== false,
+      opacity
+    }
+  })
 }

@@ -131,6 +131,9 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     findChannelSegment,
     migrateKeyframesToChannelTracks,
     captureLabelKeyTracks,
+    captureViewReplacementKeys,
+    previousAnimationBeat,
+    serializedViewsForAnimationCapture,
     labelTracksFromCameraKeys
   } from '../lib/animation/channelTracks.js'
   import { liveViewMatchesSavedFrame } from '../lib/animation/savedFrame.js'
@@ -873,6 +876,8 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
   // Animation mode
   let animateMode = $state(false)
   let animProject = $state(createEmptyProject())
+  /** Live representation ids the user is editing before the next Capture. */
+  let animPendingAuthoredViewIds = $state(/** @type {string[] | null} */ (null))
   /** @type {{ kind: 'camera' } | { kind: 'structure', structureId: string } | { kind: 'view', viewId: string } | null} */
   let animActiveTrack = $state(null)
   let animPlayhead = $state(0)
@@ -1645,6 +1650,18 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       // Replace only this structure's views; keep other structures untouched.
       const others = views.filter((v) => v.structureId !== entry.id)
       views = [...others, ...generated]
+      if (animateMode) {
+        // Keep keyed tracks for representations this pass replaced. Scrubbing
+        // back to an earlier key rebuilds those views from the animation.
+        const order = views.map((v) => String(v.id))
+        for (const v of generated) {
+          registerViewTrack(animProject, String(v.id), order)
+        }
+        animProject = { ...animProject }
+        animPendingAuthoredViewIds = views
+          .filter((v) => !v._isSelHighlight)
+          .map((v) => String(v.id))
+      }
       // Cartoon meshes are built in this flush. The notice from the previous
       // paint stays up until that work finishes.
       await tick()
@@ -3827,6 +3844,9 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     if (animateMode) {
       registerViewTrack(animProject, id, views.map((v) => String(v.id)))
       animProject = { ...animProject }
+      animPendingAuthoredViewIds = views
+        .filter((v) => !v._isSelHighlight)
+        .map((v) => String(v.id))
       logEvent(
         'info',
         'view',
@@ -5038,6 +5058,9 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     if (animateMode) {
       registerViewTrack(animProject, dup.id, views.map((v) => String(v.id)))
       animProject = { ...animProject }
+      animPendingAuthoredViewIds = views
+        .filter((v) => !v._isSelHighlight)
+        .map((v) => String(v.id))
       logEvent(
         'info',
         'view',
@@ -5090,6 +5113,9 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     }
     views = next
     if (animateMode) {
+      animPendingAuthoredViewIds = views
+        .filter((v) => !v._isSelHighlight)
+        .map((v) => String(v.id))
       animProject = { ...animProject }
     }
     logEvent(
@@ -5161,7 +5187,12 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     try {
       await tick()
       const snapshot = captureViewerSnapshot({
-        views,
+        views: animateMode
+          ? views.filter(
+              (v) =>
+                v.visible !== false && (typeof v.opacity !== 'number' || v.opacity > 0.001)
+            )
+          : views,
         filePath,
         structure,
         getFraming: () => camera,
@@ -7645,12 +7676,18 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
         })
       }
     }, animProject.viewTracks ?? [])
+    if (views.some((v) => !v._isSelHighlight && !(v.atoms?.length))) {
+      void refreshAnimationViewAtoms()
+    }
   }
 
   async function applyAnimFrameLive(time_s) {
     applyAnimFrame(time_s)
     await trajSeekWaiter
     await tick()
+    if (views.some((v) => !v._isSelHighlight && !(v.atoms?.length))) {
+      await refreshAnimationViewAtoms()
+    }
   }
 
   function stopAnimPlayback() {
@@ -7666,6 +7703,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     if (animateMode) {
       stopAnimPlayback()
       animateMode = false
+      animPendingAuthoredViewIds = null
       animCoordOverlay = null
       // Keep the same view objects. Cloning faded rows remounts ViewItem
       // effects and storms /get-structure (yellow spinners that never clear).
@@ -7689,6 +7727,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     for (const v of views) {
       registerViewTrack(animProject, String(v.id), views.map((x) => String(x.id)))
     }
+    animPendingAuthoredViewIds = null
     animProject = {
       ...animProject,
       structure: { path: filePath ?? '', topology: topologyPath },
@@ -7821,31 +7860,52 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       }
 
       if (writeViews) {
-        const viewIds =
-          focus?.kind === 'view'
-            ? [focus.viewId]
-            : persistViews.map((v) => String(v.id))
-        for (const vid of viewIds) {
+        if (focus?.kind === 'view') {
+          const vid = focus.viewId
           const sv = snap.views.find((v) => String(v.id) === vid)
-          if (!sv) continue
-          const prevKeys = viewKeyTracks[vid]?.keys ?? []
-          const prevKey = previousChannelKey(prevKeys, time_s)
-          const prevView = prevKey?.view
-          const styleChanged = !prevView || !viewsApproximatelyEqual(prevView, sv)
-          viewKeyTracks = {
-            ...viewKeyTracks,
-            [vid]: {
-              keys: upsertChannelKey(prevKeys, {
-                id: crypto.randomUUID(),
-                time_s,
-                view: JSON.parse(JSON.stringify(sv)),
-                // Unchanged holds stay linear; real style edits keep prior easing.
-                styleEasing: styleChanged
-                  ? (prevKey?.styleEasing ?? DEFAULT_EASING_KIND)
-                  : 'linear'
-              })
+          if (sv) {
+            const prevKeys = viewKeyTracks[vid]?.keys ?? []
+            const prevKey = previousChannelKey(prevKeys, time_s)
+            const prevView = prevKey?.view
+            const styleChanged = !prevView || !viewsApproximatelyEqual(prevView, sv)
+            viewKeyTracks = {
+              ...viewKeyTracks,
+              [vid]: {
+                keys: upsertChannelKey(prevKeys, {
+                  id: crypto.randomUUID(),
+                  time_s,
+                  view: JSON.parse(JSON.stringify(sv)),
+                  // Unchanged holds stay linear; real style edits keep prior easing.
+                  styleEasing: styleChanged
+                    ? (prevKey?.styleEasing ?? DEFAULT_EASING_KIND)
+                    : 'linear'
+                })
+              }
             }
           }
+        } else {
+          const authoredIds = animPendingAuthoredViewIds
+            ? new Set(animPendingAuthoredViewIds)
+            : null
+          const captureViews = authoredIds
+            ? persistViews.filter((v) => authoredIds.has(String(v.id)))
+            : persistViews
+          const liveSerialized = serializedViewsForAnimationCapture(
+            captureViews,
+            captureViews
+              .map((v) => snap.views.find((sv) => String(sv.id) === String(v.id)))
+              .filter(Boolean),
+            viewKeyTracks
+          )
+          viewKeyTracks = captureViewReplacementKeys(
+            viewKeyTracks,
+            liveSerialized,
+            time_s,
+            previousAnimationBeat(
+              { ...animProject, cameraTrack, structureTracks, viewKeyTracks },
+              time_s
+            )
+          )
         }
       }
 
@@ -7867,6 +7927,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
         labelKeyTracks
       }
       syncProjectViewTracks(animProject)
+      animPendingAuthoredViewIds = null
       animProject = { ...animProject }
       await applyAnimFrameLive(animPlayhead)
       logEvent('info', 'view', 'Captured animation key', `${time_s.toFixed(2)}s`)
@@ -8353,6 +8414,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     try {
       const base = await prepareAnimationOutputDir()
       const path = `${base}/animation.json`
+      syncProjectViewTracks(animProject)
       await window.api.writeJson(
         path,
         serializeAnimationProject(
@@ -8425,7 +8487,8 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       // forever as permanently-hidden phantom rows in the panel.
       const animatedTrackIds = new Set([
         ...(animProject.viewTracks ?? []),
-        ...deriveViewTracks(animProject.keyframes)
+        ...deriveViewTracks(animProject.keyframes),
+        ...Object.keys(animProject.viewKeyTracks ?? {})
       ])
       views = views.filter((v) => animatedTrackIds.has(String(v.id)))
       restoreVisibilityGroups(project.visibilityGroups)
@@ -8539,6 +8602,9 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
         applyAnimFrame(t)
         await trajSeekWaiter
         throwIfAnimExportCancelled()
+        if (views.some((v) => !v._isSelHighlight && !(v.atoms?.length))) {
+          await refreshAnimationViewAtoms()
+        }
         await waitForViewerIdle({ idleFrames: 2, timeoutMs: 20000, settleMs: 40 })
         throwIfAnimExportCancelled()
         await renderFrame(() => mainViewerInvalidate.fn())
@@ -8603,6 +8669,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       throwIfAnimExportCancelled()
       animExportPhase = 'Saving project…'
       await tick()
+      syncProjectViewTracks(animProject)
       await window.api.writeJson(
         `${base}/animation.json`,
         serializeAnimationProject(

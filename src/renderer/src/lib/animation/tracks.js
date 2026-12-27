@@ -122,6 +122,7 @@ export function removeViewTrackFromProject(project, trackId) {
  */
 export function isTrackInAnimation(project, trackId) {
   if (project.viewTracks?.includes(trackId)) return true
+  if ((project.viewKeyTracks?.[trackId]?.keys?.length ?? 0) > 0) return true
   return project.keyframes.some((kf) => kf.views.some((v) => String(v.id) === trackId))
 }
 
