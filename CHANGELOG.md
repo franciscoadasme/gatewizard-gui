@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **MemPro settings descriptions:** hovering any MemPro option (main and advanced settings) in the Visualize tab now shows a short description, so flags like **Dual membrane**, **Peripheral protein**, **Use weights**, and **Flip orientation** are self-explanatory.
 - **Builder lipid list:** an **Amber lipids only** checkbox hides PACKMOL-Memgen Lipid_ext lipids and shows the lipids whose parameters ship with the Amber lipid force field.
 - **Sequence viewer:** each chain is one horizontal row with a residue-number ruler, and hovering a letter shows the residue name and number, such as **Asp265**.
+- **Viewer speed:** Auto-generate and changing a representation respond almost right away, also with more than 100,000 atoms. Cartoons, tubes, and surfaces are built in the background, and the previous shape stays until the new one is ready. Orbiting, trajectory playback, and animations are smoother and use less memory. If spheres or sticks look wrong on a graphics card, turn off **Fast atoms and sticks** in Settings.
 - **Loading large systems:** structures and trajectories with many atoms open faster, mostly because assigning secondary structure no longer goes through lipids and water.
 - **Animation toolbar:** the button that deletes a keyframe is now on the right, next to **Clear**, away from the button that saves one.
 
@@ -40,6 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Delete atoms and auto-generate:** removing atoms or auto-generating representations keeps the current camera, zoom, and orientation.
 - **Animation labels:** saving a keyframe keeps the label, including a label added before the first key or while a representation track is selected.
 - **Animation labels:** size, opacity, padding, rounding, color, and lift now blend between keyframes. Measurement chips use the same blend.
+- **Animation and image export:** saving waits until every representation is ready, so a frame no longer misses a surface or cartoon that is still being built.
+- **Animation trajectories:** between two keyframes the trajectory now plays through the frames in between, forwards or backwards, instead of jumping from the first to the last. Playback with **Traj smooth** is also faster.
+- **Trajectory, one frame back:** stepping back a single frame now always moves the atoms.
 
 ## [1.0.16] - 2026-10-30
 

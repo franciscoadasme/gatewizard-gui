@@ -75,15 +75,6 @@ export function coordPatchSignature(patch) {
 }
 
 /**
- * @param {string | undefined} prevSig
- * @param {{ indices?: number[], xyz?: number[] } | null | undefined} patch
- */
-export function shouldApplyCoordPatch(prevSig, patch) {
-  const signature = coordPatchSignature(patch)
-  return { apply: prevSig !== signature, signature }
-}
-
-/**
  * @param {Array<{ id?: unknown }> | null | undefined} liveViews
  * @param {Array<{ id?: unknown }> | null | undefined} nextViews
  */

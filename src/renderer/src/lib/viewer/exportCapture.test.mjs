@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Color } from 'three'
+import { Color, Scene } from 'three'
 import {
   beginExportRendererSize,
   beginTransparentCapture,
@@ -55,13 +55,16 @@ function mockRenderer(clearHex = 0x112233, clearAlpha = 1) {
 
 test('transparent capture clears alpha and restores the previous clear', () => {
   assert.equal(isExportCaptureActive(), false)
-  const scene = { background: new Color(0xff0000) }
+  const scene = new Scene()
+  scene.background = new Color(0xff0000)
   const renderer = mockRenderer(0x00ff00, 1)
   const handle = beginTransparentCapture({ scene, renderer })
   assert.equal(isExportCaptureActive(), true)
   assert.equal(scene.background, null)
   assert.equal(renderer._size().alpha, 0)
+  assert.equal(scene.children.length, 1)
   endTransparentCapture(handle)
+  assert.equal(scene.children.length, 0)
   assert.equal(isExportCaptureActive(), false)
   assert.ok(scene.background instanceof Color)
   assert.equal(scene.background.getHex(), 0xff0000)
@@ -70,7 +73,7 @@ test('transparent capture clears alpha and restores the previous clear', () => {
 })
 
 test('endTransparentCapture with no handle still clears the flag', () => {
-  const scene = { background: null }
+  const scene = new Scene()
   const renderer = mockRenderer()
   beginTransparentCapture({ scene, renderer })
   endTransparentCapture(null)

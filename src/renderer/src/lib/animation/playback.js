@@ -174,6 +174,7 @@ function applyViewsFromAnimation(keyframes, time_s, ctx, state, viewTracks) {
  *   setCoordOverlays?: (patches: Record<string, { indices: number[], xyz: number[] }> | null) => void
  *   setTrajFrame?: (frame: number) => void
  *   baseCoords?: Map<number, [number, number, number]> | null
+ *   baseCoordsOf?: (structureId: string) => Map<number, [number, number, number]> | null
  *   primaryStructureId?: string | null
  * }} ctx
  * @param {string[]} [viewTracks]
@@ -192,7 +193,7 @@ export function applyAnimationAtTime(projectOrKeyframes, time_s, ctx, viewTracks
   const tracks = viewTracks.length ? viewTracks : project.viewTracks ?? []
 
   const state = projectHasChannelTracks(project)
-    ? interpolateChannelsAtTime(project, time_s, ctx.baseCoords ?? null, primaryId)
+    ? interpolateChannelsAtTime(project, time_s, ctx.baseCoordsOf ?? ctx.baseCoords ?? null, primaryId)
     : interpolateAtTime(
         project.keyframes ?? [],
         time_s,
@@ -230,17 +231,24 @@ export function applyAnimationAtTime(projectOrKeyframes, time_s, ctx, viewTracks
     ctx.setTrajFrame?.(state.trajFrame)
   }
 
-  const atoms = /** @type {Array<{ index: number, x: number, y: number, z: number, element?: string, name?: string }>} */ (
-    ctx.structureCtx.atoms ?? []
-  )
-  const atomsForOverlays = state.coordPatch ? applyPatchToAtoms(atoms, state.coordPatch) : atoms
-  const overlaySource = ctx.getOverlayAtoms?.() ?? atomsForOverlays
+  const overlaySource = ctx.getOverlayAtoms?.() ?? patchedAtoms(ctx.structureCtx.atoms, state.coordPatch)
   if (ctx.setLabels) {
     ctx.setLabels(deserializeAtomLabels(state.labels ?? [], overlaySource))
   }
   if (ctx.setMeasurements) {
     ctx.setMeasurements(deserializeMeasurements(state.measurements ?? [], overlaySource))
   }
+}
+
+/**
+ * @param {unknown[] | undefined} atoms
+ * @param {{ indices: number[], xyz: number[] } | null | undefined} patch
+ */
+function patchedAtoms(atoms, patch) {
+  const list = /** @type {Array<{ index: number, x: number, y: number, z: number, element?: string, name?: string }>} */ (
+    atoms ?? []
+  )
+  return patch ? applyPatchToAtoms(list, patch) : list
 }
 
 /**

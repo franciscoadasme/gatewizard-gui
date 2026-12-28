@@ -1,4 +1,5 @@
 import { DEFAULT_VIEW_MATERIAL } from '../colorSchemes.js'
+import { RawList, rawList } from './rawList.js'
 import { effectiveViewSelection } from './viewSelection.js'
 
 /** @typedef {'chain' | 'residue' | 'resname' | 'molecule' | 'element'} SplitViewMode */
@@ -55,9 +56,9 @@ function cloneViewPart(src, selection, atoms, bonds, residues) {
     colorScheme: { ...src.colorScheme },
     material: src.material ? { ...src.material } : { ...DEFAULT_VIEW_MATERIAL },
     ssColors: src.ssColors ? { ...src.ssColors } : null,
-    atoms,
-    bonds,
-    residues,
+    atoms: rawList(atoms),
+    bonds: Array.isArray(bonds) ? rawList(bonds) : bonds,
+    residues: Array.isArray(residues) ? rawList(residues) : residues,
     visible: true,
     _prefetched: true
   }
@@ -129,7 +130,7 @@ function groupAtoms(atoms, mode, effective, bonds) {
       group = {
         label,
         selection: combineSelection(effective, partSel),
-        atoms: [],
+        atoms: new RawList(),
         atomIdx: new Set()
       }
       groups.set(key, group)

@@ -5,7 +5,6 @@ import {
   animTimeToFrame,
   coordPatchSignature,
   keyframeAtPlayhead,
-  shouldApplyCoordPatch,
   shouldSeekTrajFrame,
   snapAnimTime,
   viewListNeedsReplace
@@ -35,17 +34,6 @@ test('keyframeAtPlayhead picks the diamond under the playhead', () => {
   assert.equal(keyframeAtPlayhead(keys, 1.01, 30)?.id, 'b')
   assert.equal(keyframeAtPlayhead(keys, 1.2, 30), null)
   assert.equal(keyframeAtPlayhead([], 1, 30), null)
-})
-
-test('shouldApplyCoordPatch skips an unchanged empty patch after the first apply', () => {
-  const first = shouldApplyCoordPatch(undefined, null)
-  assert.equal(first.apply, true)
-  assert.equal(first.signature, '')
-  const second = shouldApplyCoordPatch(first.signature, null)
-  assert.equal(second.apply, false)
-  const moved = shouldApplyCoordPatch(first.signature, { indices: [3], xyz: [1, 2, 3] })
-  assert.equal(moved.apply, true)
-  assert.notEqual(moved.signature, first.signature)
 })
 
 test('coordPatchSignature changes when xyz moves', () => {

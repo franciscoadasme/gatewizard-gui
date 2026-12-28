@@ -25,7 +25,8 @@ export const TRAJ_STREAM_CACHE_MIB_DEFAULT = 512
  *   dismissedUpdateKey: string | null,
  *   uiScale: number,
  *   trajLoadAllGib: number,
- *   trajStreamCacheMib: number
+ *   trajStreamCacheMib: number,
+ *   exactShapes: boolean
  * }} AppSettings */
 
 /** @type {AppSettings} */
@@ -36,7 +37,8 @@ export const DEFAULT_APP_SETTINGS = {
   dismissedUpdateKey: null,
   uiScale: 1.1,
   trajLoadAllGib: TRAJ_LOAD_ALL_GIB_DEFAULT,
-  trajStreamCacheMib: TRAJ_STREAM_CACHE_MIB_DEFAULT
+  trajStreamCacheMib: TRAJ_STREAM_CACHE_MIB_DEFAULT,
+  exactShapes: true
 }
 
 /**
@@ -102,7 +104,9 @@ function normalizeLoaded(raw) {
     trajStreamCacheMib:
       typeof o.trajStreamCacheMib === 'number'
         ? clampTrajStreamCacheMib(o.trajStreamCacheMib)
-        : DEFAULT_APP_SETTINGS.trajStreamCacheMib
+        : DEFAULT_APP_SETTINGS.trajStreamCacheMib,
+    exactShapes:
+      typeof o.exactShapes === 'boolean' ? o.exactShapes : DEFAULT_APP_SETTINGS.exactShapes
   }
 }
 
@@ -120,7 +124,8 @@ export function persistAppSettings() {
         dismissedUpdateKey: appSettings.dismissedUpdateKey,
         uiScale: clampUiScale(appSettings.uiScale),
         trajLoadAllGib: clampTrajLoadAllGib(appSettings.trajLoadAllGib),
-        trajStreamCacheMib: clampTrajStreamCacheMib(appSettings.trajStreamCacheMib)
+        trajStreamCacheMib: clampTrajStreamCacheMib(appSettings.trajStreamCacheMib),
+        exactShapes: appSettings.exactShapes
       })
     )
   } catch {

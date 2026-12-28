@@ -3,6 +3,7 @@
  */
 
 import { normalizeMaestroProperties } from './maestroProperties.js'
+import { rawList } from './viewer/rawList.js'
 
 /**
  * @typedef {Object} StructureEntry
@@ -55,9 +56,9 @@ export function createStructureEntry(partial) {
     label: partial.label || sourcePath.split(/[/\\]/).pop() || 'structure',
     path: String(partial.path),
     topologyPath: partial.topologyPath ?? null,
-    atoms: partial.atoms || [],
-    bonds: partial.bonds || [],
-    residues: partial.residues,
+    atoms: rawList(partial.atoms),
+    bonds: rawList(partial.bonds),
+    residues: partial.residues ? rawList(partial.residues) : partial.residues,
     visible: partial.visible !== false,
     collapsed: partial.collapsed === true,
     componentsCollapsed: partial.componentsCollapsed === true,

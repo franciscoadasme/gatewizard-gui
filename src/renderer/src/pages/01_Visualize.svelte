@@ -15,6 +15,8 @@
     VdwSpheres,
     OrganicSurface,
     HydrationBoxOverlay,
+    RepresentationLayer,
+    ShaderWarmup,
     ViewClipApply
   } from '../components/viewer'
   import { T } from '@threlte/core'
@@ -36,9 +38,14 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
   import LoadIcon from '../components/icons/Load.svelte'
   import Axes from '../components/icons/Axes.svelte'
   import AxesLinesIcon from '../components/icons/AxesLines.svelte'
-  import { COLOR_PALETTE, cpkScheme, defaultColorScheme, ssScheme, DEFAULT_VIEW_MATERIAL, isGoodsellMaterial, isGlowingMaterial, resolveGlowingMaterial, GOODSELL_MATERIAL_DEFAULTS, GLOWING_MATERIAL_DEFAULTS } from '../lib/colorSchemes.js'
+  import { COLOR_PALETTE, cpkScheme, ssScheme, DEFAULT_VIEW_MATERIAL, isGoodsellMaterial, isGlowingMaterial, resolveGlowingMaterial, GOODSELL_MATERIAL_DEFAULTS, GLOWING_MATERIAL_DEFAULTS } from '../lib/colorSchemes.js'
   import { getCameraForAtoms } from '../lib/viewer/base.js'
   import { pickAtomFromViews } from '../lib/viewer/picking.js'
+  import { atomColumns } from '../lib/viewer/atomColumns.js'
+  import { exposePerfHooks, perfStart, perfTime } from '../lib/viewer/perf.js'
+  import { geometryQueue } from '../lib/viewer/geometryQueue.js'
+  import { autoGroupSteps, autoGroupsForStructure } from '../lib/viewer/autoGroups.js'
+  import { rawList } from '../lib/viewer/rawList.js'
   import {
     buildSelectionGroups,
     selectionGroupIndices,
@@ -70,7 +77,6 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     getTrajectoryCacheData,
     computeTrajectoryAlign,
     countAnalysisSelection,
-    detectMolecules,
     inspectStructure,
     importStructureEntries,
     editRenameChain,
@@ -148,10 +154,11 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
   import { applyCameraPose, waitForMainViewerReady } from '../lib/animation/cameraPose.js'
   import { applyAnimationAtTime, startPlayback } from '../lib/animation/playback.js'
   import { representationDrawLayers } from '../lib/animation/interpolate.js'
+  import { upcomingRepresentations, withPreparedLayers } from '../lib/animation/upcoming.js'
+  import { applyPose, followPose, posedXyz } from '../lib/viewer/atomPose.js'
   import {
     animExportFrameTime,
     coordPatchSignature,
-    shouldApplyCoordPatch,
     shouldSeekTrajFrame
   } from '../lib/animation/timelinePlayhead.js'
   import {
@@ -252,7 +259,12 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
   import Sun from '../components/icons/Sun.svelte'
   import Spinner from '../components/ui/Spinner.svelte'
   import RangeInput from '../components/ui/RangeInput.svelte'
-  import { afterNextPaint, viewerBusy, waitForViewerIdle } from '../lib/viewer/viewerBusy.svelte.js'
+  import {
+    afterNextPaint,
+    trackViewerWork,
+    viewerBusy,
+    waitForViewerIdle
+  } from '../lib/viewer/viewerBusy.svelte.js'
   import ViewItem, { skipNextPathFetch, skipNextAtomsFetch } from '../components/ViewItem.svelte'
   import ViewerSettingsDialog from '../components/ViewerSettingsDialog.svelte'
   import RadialMenu from '../components/RadialMenu.svelte'
@@ -272,7 +284,6 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     applyPatchToAtoms,
     applyPreviewOverlayToAtoms,
     applyPreviewOverlayToPackedXyz,
-    atomsFromBaseAndPatch,
     coordPatchToPreviewArray,
     createCoordUndoStack,
     densePositionsToPreview,
@@ -282,7 +293,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     positionsToCoordPatch,
     snapshotAtomCoords,
     retargetViewsAfterStructureReload,
-    syncViewAtomsFromStructure
+    rawCoordPatch
   } from '../lib/viewer/workingCoords.js'
   import {
     applyBlendToViewAtoms,
@@ -1133,6 +1144,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     void views
     void atomLabels
     void measurements
+    void poseEpoch
     void axesVisible
     void axesLinesVisible
     void previewPositions
@@ -1184,6 +1196,8 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
   let coordsDirty = $state(false)
   /** Bump to force representation geometry rebuild after in-memory XYZ commits. */
   let coordsGeneration = $state(0)
+  /** Bump when animation keyframes move atoms (see atomPose.js). */
+  let poseEpoch = $state(0)
   /** Bump when transform Preview overlay changes so GPU styles re-upload. */
   let previewGen = $state(0)
   const coordUndoStack = createCoordUndoStack(32)
@@ -1494,90 +1508,117 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
   })
 
   /**
-   * Protein, water, lipid, ion, and leftover ligands from atoms already loaded.
-   * Skips `/detect-molecules`, which reloads the file and assigns secondary structure again.
-   * @param {import('../lib/visualizeStructures.js').StructureEntry} entry
-   * @returns {Array<{ selection: string, atoms: any[], residues: any[] | null, bonds: any[] }> | null}
+   * Residues with secondary structure for the protein or peptide of one structure.
+   * Kept per atom list, so generating the views again does not ask the backend twice.
+   * @type {WeakMap<object, Promise<any[]>>}
    */
-  function localMoleculeGroups(entry) {
-    const atoms = entry.atoms || []
-    const bonds = entry.bonds || []
-    const residues = entry.residues || []
-    if (!atoms.length || !residues.length) return null
-    /** @type {Array<{ selection: string, atoms: any[], residues: any[] | null, bonds: any[] }>} */
-    const groups = []
-    /** @type {Set<number>} */
-    const claimed = new Set()
-    const take = (selection) => {
-      const subset = trySubsetBySelection(atoms, bonds, residues, selection)
-      if (!subset.ok || !subset.atoms?.length) return
-      for (const atom of subset.atoms) {
-        if (typeof atom.index === 'number') claimed.add(atom.index)
+  const polymerResidues = new WeakMap()
+  /** The same residues once they have arrived. @type {WeakMap<object, any[]>} */
+  const readyPolymerResidues = new WeakMap()
+
+  /** @param {import('../lib/visualizeStructures.js').StructureEntry} entry */
+  function fetchPolymerResidues(entry) {
+    const known = polymerResidues.get(entry.atoms)
+    if (known) return known
+    const request = getStructure({
+      path: structureFetchPath(entry.path, entry.topologyPath),
+      topology: entry.topologyPath ?? null,
+      selection: 'protein',
+      needs_bonds: false,
+      needs_secondary_structure: true
+    }).then((data) => data.residues ?? [])
+    polymerResidues.set(entry.atoms, request)
+    request.then(
+      (residues) => readyPolymerResidues.set(entry.atoms, residues),
+      () => polymerResidues.delete(entry.atoms)
+    )
+    return request
+  }
+
+  /**
+   * Ask for secondary structure as soon as a protein opens. It takes seconds on
+   * a large system, so it is usually ready by the time views are generated.
+   * @param {import('../lib/visualizeStructures.js').StructureEntry} entry
+   */
+  function prefetchSecondaryStructure(entry) {
+    if (entry.residues?.length || !atomColumns(entry.atoms).name.values.includes('CA')) return
+    fetchPolymerResidues(entry).catch(() => {
+      // Generating the views asks again and reports the problem.
+    })
+  }
+
+  /**
+   * @param {any[]} residues
+   * @param {any[]} atoms
+   */
+  function residuesWithin(residues, atoms) {
+    const own = new Set(atoms.map((a) => a.index))
+    return rawList(residues.filter((r) => own.has(r.ca_index)))
+  }
+
+  /**
+   * Replace the plain-coil cartoon of new views once secondary structure arrives.
+   * @param {import('../lib/visualizeStructures.js').StructureEntry} entry
+   * @param {string[]} viewIds
+   */
+  async function addSecondaryStructure(entry, viewIds) {
+    try {
+      const residues = await fetchPolymerResidues(entry)
+      if (!residues.length) return
+      for (const view of views) {
+        if (!viewIds.includes(view.id)) continue
+        const kept = residuesWithin(residues, view.atoms)
+        if (!kept.length) continue
+        view.residues = kept
+        // The user may have picked another color while this was loading.
+        if (view.colorScheme?.name === 'ss') {
+          view.colorScheme = { name: 'ss', resolver: ssScheme(kept, view.ssColors ?? {}) }
+        }
       }
-      groups.push({
-        selection,
-        atoms: subset.atoms,
-        residues: selection === 'protein' ? subset.residues : null,
-        bonds: subset.bonds || []
-      })
+    } catch (err) {
+      logEvent('error', 'view', 'Secondary structure failed', String(err?.message ?? err))
     }
-    take('protein')
-    take('water')
-    take('lipid')
-    take('ion')
-    /** @type {Map<string, any[]>} */
-    const byName = new Map()
-    for (const atom of atoms) {
-      if (typeof atom.index === 'number' && claimed.has(atom.index)) continue
-      const name = String(atom.res_name || '').trim()
-      if (!name) continue
-      const bucket = byName.get(name)
-      if (bucket) bucket.push(atom)
-      else byName.set(name, [atom])
-    }
-    for (const name of [...byName.keys()].sort()) {
-      const groupAtoms = byName.get(name) || []
-      const indexSet = new Set(groupAtoms.map((atom) => atom.index))
-      const filtered = filterByIndexSet(atoms, bonds, residues, indexSet)
-      groups.push({
-        selection: `resname ${name}`,
-        atoms: filtered.atoms,
-        residues: null,
-        bonds: filtered.bonds
-      })
-    }
-    return groups
+  }
+
+  /**
+   * @param {import('../lib/visualizeStructures.js').StructureEntry} entry
+   * @param {View[]} added
+   */
+  function addSecondaryStructureTo(entry, added) {
+    const ids = added.filter((v) => v._residueFetchDone).map((v) => v.id)
+    if (ids.length) void trackViewerWork(addSecondaryStructure(entry, ids))
   }
 
   /**
    * Build default representation views for one structure.
-   * Uses atoms already in memory when residues were loaded with the structure.
+   * Uses atoms already in memory. Secondary structure is added later, see
+   * `addSecondaryStructure`.
    * Returned views carry the owning structureId + componentKey.
    * @param {import('../lib/visualizeStructures.js').StructureEntry} entry
-   * @returns {Promise<View[]>}
+   * @param {number} [colorOffset] first palette entry, so added views get new colors
+   * @returns {View[]}
    */
-  async function buildAutoViewsForStructure(entry) {
+  function buildAutoViewsForStructure(entry, colorOffset = 0, data = autoGroupsForStructure(entry)) {
     if (!entry?.path) return []
-    const data =
-      localMoleculeGroups(entry) ??
-      (await detectMolecules(entry.path, { topology: entry.topologyPath ?? null }))
+    const ready = readyPolymerResidues.get(entry.atoms)
+    for (const struc of data) {
+      if (!ready?.length || !struc.needsSecondaryStructure) continue
+      const residues = residuesWithin(ready, struc.atoms)
+      if (!residues.length) continue
+      struc.residues = residues
+      struc.needsSecondaryStructure = false
+    }
     /** @type {View[]} */
     const next = []
-    const globalBonds = entry.bonds ?? []
     for (const [i, struc] of data.entries()) {
       const representation = isBiopolymerSelection(struc.selection)
         ? { type: 'cartoon' }
         : { type: 'vdw' }
-      const atomIdx = new Set((struc.atoms || []).map((a) => a.index))
-      const molBonds =
-        struc.bonds && struc.bonds.length
-          ? struc.bonds
-          : globalBonds.filter(([ai, bi]) => atomIdx.has(ai) && atomIdx.has(bi))
       let colorScheme
       if (isBiopolymerSelection(struc.selection) && struc.residues?.length) {
         colorScheme = { name: 'ss', resolver: ssScheme(struc.residues, {}) }
       } else if (struc.selection.startsWith('resname')) {
-        const color = `#${COLOR_PALETTE[i % COLOR_PALETTE.length].getHexString()}`
+        const color = `#${COLOR_PALETTE[(colorOffset + i) % COLOR_PALETTE.length].getHexString()}`
         colorScheme = {
           name: 'cpk-carbon',
           color,
@@ -1596,7 +1637,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
         representation,
         path: entry.path,
         atoms: struc.atoms,
-        bonds: molBonds,
+        bonds: struc.bonds,
         residues: struc.residues ?? null,
         visible: struc.selection !== 'water',
         colorScheme,
@@ -1620,7 +1661,9 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
         trajSmooth: 0,
         trajSmoothRestoreH: true,
         material: { ...DEFAULT_VIEW_MATERIAL },
-        _prefetched: true
+        _prefetched: true,
+        // The page asks for secondary structure itself; the panel row must not.
+        _residueFetchDone: struc.needsSecondaryStructure
       })
     }
     return next
@@ -1632,6 +1675,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     if (!entry || autoGeneratingViews) return
     const atomCount = entry.atoms?.length || 0
     autoGeneratingViews = true
+    const perfDone = perfStart('auto-generate')
     autoGeneratePhase =
       atomCount > LARGE_VIEW_ATOM_LIMIT
         ? `Preparing views for ${atomCount.toLocaleString()} atoms…`
@@ -1639,7 +1683,15 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     try {
       await tick()
       await afterNextPaint()
-      const generated = await buildAutoViewsForStructure(entry)
+      const groups = []
+      let sliceStart = performance.now()
+      for (const group of autoGroupSteps(entry)) {
+        groups.push(group)
+        if (performance.now() - sliceStart < 20) continue
+        await afterNextPaint()
+        sliceStart = performance.now()
+      }
+      const generated = buildAutoViewsForStructure(entry, 0, groups)
       const heavy = generated.reduce((n, view) => n + (view.residues?.length || 0), 0)
       autoGeneratePhase =
         heavy >= 40_000
@@ -1662,6 +1714,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
           .filter((v) => !v._isSelHighlight)
           .map((v) => String(v.id))
       }
+      addSecondaryStructureTo(entry, generated)
       // Cartoon meshes are built in this flush. The notice from the previous
       // paint stays up until that work finishes.
       await tick()
@@ -1677,6 +1730,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       console.error(err)
       logEvent('error', 'view', 'Auto-generate failed', String(err?.message ?? err))
     } finally {
+      perfDone()
       autoGeneratingViews = false
       autoGeneratePhase = ''
     }
@@ -2100,8 +2154,12 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       : Math.max(3, 1 + maxTrajSmoothInUse())
     if (!trajCache.has(logical)) {
       await trajCache.get(logical)
+      // A later seek took over while this frame was loading.
+      if (trajPlayhead !== f) return
     }
-    void trajCache.prefetch(f, radius, { sequential: opts.playing === true })
+    // An animation can also run the trajectory backwards.
+    const ahead = opts.playing && logical < trajDisplayFrame ? logical - radius : logical
+    void trajCache.prefetch(Math.max(0, ahead), radius, { sequential: opts.playing === true })
     trajDisplayFrame = logical
     setTrajPlayClock({
       playing: trajPlaying,
@@ -3058,6 +3116,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
 
       // Default "all" points view for the freshly added structure.
       addView('all', { type: 'points' }, { structureId: entry.id })
+      prefetchSecondaryStructure(entry)
 
       const resetCam = opts.resetCamera ?? firstStructure
       if (resetCam || !camera) {
@@ -4631,14 +4690,67 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       if (!cam) return
       hoverPendingX = pending.x
       hoverPendingY = pending.y
-      applyCanvasHover(
-        pickAtomFromViews(viewsForPicking(), cam, pending.w, pending.h, pending.x, pending.y, 22)
+      perfTime('hover', () =>
+        applyCanvasHover(
+          pickAtomFromViews(viewsForPicking(), cam, pending.w, pending.h, pending.x, pending.y, 22)
+        )
       )
     })
   }
 
   onDestroy(() => {
     if (hoverFrame) cancelAnimationFrame(hoverFrame)
+  })
+
+  // Development builds only: lets a local script drive and time the viewer.
+  geometryQueue.warm()
+
+  exposePerfHooks('viewer', {
+    appSettings: () => appSettings,
+    sceneSettings: () => viewerSettings,
+    open: (path, opts) => appendStructure(path, opts),
+    openTrajectory: (topology, files) => openTrajectory(topology, files),
+    clear: () => clearWorkspace(),
+    autoGenerate: () => onAutoGenerateViews(),
+    views: () => views,
+    setViews: (next) => {
+      views = next
+    },
+    structures: () => structures,
+    addView,
+    toggleAnimate: () => toggleAnimateMode(),
+    capture: () => onAnimCaptureKeyframe(),
+    project: () => animProject,
+    setProject: (next) => {
+      animProject = next
+    },
+    scrub: (time_s) => onAnimScrub(time_s),
+    playAnimation: () => toggleAnimPlayPause(),
+    playTrajectory: () => toggleTrajPlayback(),
+    seekTrajectory: (frame) => seekTrajFrame(frame),
+    canPlayTrajectory: () => trajCanPlay,
+    state: () => ({ animPlaying, animPlayhead, trajPlaying, trajDisplayFrame, loadingPDB, autoGeneratingViews, animExporting, animExportPhase }),
+    setEditMode: (on) => {
+      editMode = on
+    },
+    hover: (e) => handleCanvasHover(e),
+    pick: (x, y, w, h) => pickAtomFromViews(viewsForPicking(), mainViewerCamera.current, w, h, x, y),
+    exportAnimation: () => onAnimExportVideo(),
+    viewpoint: async () => serializeViewpoint((await currentViewpoint()).viewpoint),
+    loadViewpoint: (path) => loadViewpointFile(path),
+    saveAnimation: () => onAnimSaveProject(),
+    loadAnimation: (path) => loadAnimationFile(path),
+    undo: () => onGizmoUndo(),
+    labels: () => liveAtomLabels,
+    setLabels: (next) => {
+      atomLabels = next
+    },
+    applyCoordOp: (opts) => applyCoordOpResult(opts),
+    renderer: () => mainViewerRenderer.current,
+    camera: () => mainViewerCamera.current,
+    scene: () => mainViewerScene.current,
+    invalidate: () => mainViewerInvalidate.fn(),
+    waitIdle: (opts) => waitForViewerIdle(opts)
   })
 
   function onEditModeCenterView() {
@@ -5179,50 +5291,56 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     animExportCancelRequested = false
   }
 
+  /** The current view as a saved-view file, and the name to suggest for it. */
+  async function currentViewpoint() {
+    await tick()
+    const snapshot = captureViewerSnapshot({
+      views: animateMode
+        ? views.filter(
+            (v) =>
+              v.visible !== false && (typeof v.opacity !== 'number' || v.opacity > 0.001)
+          )
+        : views,
+      filePath,
+      structure,
+      getFraming: () => camera,
+      getViewport: () => ({ axesVisible, axesLinesVisible }),
+      getLabels: () => atomLabels,
+      getMeasurements: () => measurements
+    })
+    const baseName =
+      String(filePath).split(/[/\\]/).pop()?.replace(/\.[^.]+$/, '') || 'Viewpoint'
+    const metas = structuresMetaForSave()
+    const primary = metas[0] || {
+      path: filePath,
+      topology: topologyPath,
+      sourcePath: filePath
+    }
+    const viewpoint = buildViewpoint({
+      name: baseName,
+      structure: { path: primary.path, topology: primary.topology ?? topologyPath },
+      structures: metas,
+      visibilityGroups: visibilityGroupsForSave(),
+      snapshot
+    })
+    if (figureSizeSet) {
+      viewpoint.figure = {
+        width: figureDefaultWidth,
+        height: figureDefaultHeight,
+        quality: lastFigureQuality,
+        transparentBg: lastFigureTransparent
+      }
+    }
+    return { viewpoint, baseName, primary }
+  }
+
   async function onSaveViewpoint() {
     if (!structure || !filePath || !camera) {
       alert('Load a structure before saving a view.')
       return
     }
     try {
-      await tick()
-      const snapshot = captureViewerSnapshot({
-        views: animateMode
-          ? views.filter(
-              (v) =>
-                v.visible !== false && (typeof v.opacity !== 'number' || v.opacity > 0.001)
-            )
-          : views,
-        filePath,
-        structure,
-        getFraming: () => camera,
-        getViewport: () => ({ axesVisible, axesLinesVisible }),
-        getLabels: () => atomLabels,
-        getMeasurements: () => measurements
-      })
-      const baseName =
-        String(filePath).split(/[/\\]/).pop()?.replace(/\.[^.]+$/, '') || 'Viewpoint'
-      const metas = structuresMetaForSave()
-      const primary = metas[0] || {
-        path: filePath,
-        topology: topologyPath,
-        sourcePath: filePath
-      }
-      const viewpoint = buildViewpoint({
-        name: baseName,
-        structure: { path: primary.path, topology: primary.topology ?? topologyPath },
-        structures: metas,
-        visibilityGroups: visibilityGroupsForSave(),
-        snapshot
-      })
-      if (figureSizeSet) {
-        viewpoint.figure = {
-          width: figureDefaultWidth,
-          height: figureDefaultHeight,
-          quality: lastFigureQuality,
-          transparentBg: lastFigureTransparent
-        }
-      }
+      const { viewpoint, baseName, primary } = await currentViewpoint()
       // Prefer the project working directory; fall back to the durable source folder.
       const defaultDir =
         workingDir ||
@@ -5381,6 +5499,11 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       workingDir || parentOfFile(filePath || '') || undefined
     )
     if (!dlg || dlg.canceled || !dlg.filePath) return
+    await loadViewpointFile(dlg.filePath)
+  }
+
+  /** @param {string} path */
+  async function loadViewpointFile(path) {
     sceneRestoring = true
     sceneRestoringPhase = 'Opening view…'
     sceneRestoringDetail = ''
@@ -5388,7 +5511,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     sceneRestoringTotal = 0
     startOverlayElapsed()
     try {
-      const data = await window.api.readJson(dlg.filePath)
+      const data = await window.api.readJson(path)
       if (data && typeof data === 'object' && data.format === 'gatewizard-animation') {
         throw new Error('That file is an animation project. Use Open ▾ → Animation… instead.')
       }
@@ -5421,7 +5544,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       sceneRestoringTotal = 0
       sceneRestoringDetail = ''
       await applyViewpoint(viewpoint)
-      logEvent('info', 'view', 'Loaded viewpoint', dlg.filePath)
+      logEvent('info', 'view', 'Loaded viewpoint', path)
     } catch (ex) {
       alert(ex instanceof Error ? ex.message : String(ex))
     } finally {
@@ -5570,6 +5693,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     let transparentHandle = /** @type {ReturnType<typeof beginTransparentCapture> | null} */ (null)
     let sizeHandle = /** @type {ReturnType<typeof beginExportRendererSize>} */ (null)
     try {
+      await waitForViewerIdle({ idleFrames: 2, timeoutMs: 20000, settleMs: 0 })
       if (opts.transparentBg) {
         transparentHandle = beginTransparentCapture({ scene, renderer })
       }
@@ -5817,77 +5941,20 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       if (!opts.keepCamera && poseLeftTheCamera(previousAtoms, newStructure.atoms)) {
         reframeCameraOnAtoms(newStructure.atoms)
       }
-      // Optional: discover new molecule types (e.g. after MemPro). Do not
-      // block the edit on detect-molecules — its legacy atom payload is heavy
-      // and was a common "Failed to fetch" source after chain delete.
-      try {
-        const detected = await detectMolecules(result.path, {
-          topology: structure?.topologyPath ?? null
-        })
-        const coveredSels = new Set(
-          views.filter((v) => v.structureId === editedId).map((v) => v.baseSelection).filter(Boolean)
-        )
-        if (!coveredSels.has('all')) {
-          const extras = []
-          for (const [i, mol] of detected.entries()) {
-            if (!coveredSels.has(mol.selection)) {
-              const repr = isBiopolymerSelection(mol.selection)
-                ? { type: 'cartoon' }
-                : { type: 'vdw' }
-              let colorScheme
-              if (isBiopolymerSelection(mol.selection) && mol.residues?.length) {
-                colorScheme = { name: 'ss', resolver: ssScheme(mol.residues, {}) }
-              } else if (mol.selection.startsWith('resname')) {
-                const color = `#${COLOR_PALETTE[(views.length + i) % COLOR_PALETTE.length].getHexString()}`
-                colorScheme = {
-                  name: 'cpk-carbon',
-                  color,
-                  resolver: cpkScheme({ carbonColor: color })
-                }
-              } else {
-                colorScheme = { name: 'cpk', resolver: cpkScheme() }
-              }
-              extras.push({
-                id: crypto.randomUUID(),
-                structureId: editedId,
-                componentKey: componentKeyFromSelection(mol.selection),
-                selection: mol.selection,
-                baseSelection: mol.selection,
-                representation: repr,
-                path: editedPath,
-                atoms: mol.atoms,
-                bonds: mol.bonds ?? [],
-                residues: mol.residues ?? null,
-                visible: mol.selection !== 'water',
-                colorScheme,
-                helixWidth: 1.0,
-                sheetWidth: 0.875,
-                coilWidth: 0.125,
-                ssColors: null,
-                tubeRadius: 0.9,
-                atomScale: 1.0,
-                bondScale: 1.0,
-                pointSize: 3,
-                quality: 3,
-                showMultipleBonds: true,
-                stickRoundness: 1.0,
-                bondColorMode: 'uniform',
-                bondColor: '#b8b8bc',
-                opacity: 1,
-                surfaceInflate: 0.25,
-                surfaceSource: 'atoms',
-                surfaceSubdivision: 0,
-                trajSmooth: 0,
-                trajSmoothRestoreH: true,
-                material: { ...DEFAULT_VIEW_MATERIAL },
-                _prefetched: true
-              })
-            }
-          }
-          if (extras.length) views = [...views, ...extras]
+      // Show molecule types this edit added (e.g. after MemPro).
+      const edited = findStructure(structures, editedId)
+      const coveredSels = new Set(
+        views.filter((v) => v.structureId === editedId).map((v) => v.baseSelection).filter(Boolean)
+      )
+      if (edited && !coveredSels.has('all')) {
+        const extras = buildAutoViewsForStructure(
+          { ...edited, residues: newStructure.residues },
+          views.length
+        ).filter((v) => !coveredSels.has(v.selection))
+        if (extras.length) {
+          views = [...views, ...extras]
+          addSecondaryStructureTo(edited, extras)
         }
-      } catch (detectEx) {
-        console.warn('[visualize] detectMolecules after edit failed', detectEx)
       }
     } catch (ex) {
       alert(ex instanceof Error ? ex.message : String(ex))
@@ -6151,7 +6218,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     let key = `${owner.id}:`
     const parts = []
     for (const v of views) {
-      if (v.visible === false || (v.opacity ?? 1) <= 0.001) continue
+      if (!isDrawn(v) && !preparedTypes.has(String(v.id))) continue
       if ((v.structureId ?? owner.id) !== owner.id) continue
       const atoms = v.atoms
       if (!atoms?.length) continue
@@ -6167,6 +6234,29 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     return trajVisibleIndexCache.indices
   }
 
+  /** @type {any[]} */
+  const NO_RESIDUES = []
+
+  /** @param {{ visible?: boolean, opacity?: number }} view */
+  function isDrawn(view) {
+    return view.visible !== false && (view.opacity ?? 1) > 0.001
+  }
+
+  /**
+   * Representation types the animation shows now or soon, by view. They are
+   * mounted hidden so a crossfade does not stop to build them. Exports wait for
+   * every frame and do not need it.
+   */
+  const preparedTypes = $derived(
+    animateMode && !animExporting ? upcomingRepresentations(animProject, animPlayhead) : new Map()
+  )
+
+  /**
+   * Changes whenever drawn coordinates may have moved. The parts stay separate:
+   * added up, one frame back and one more update would cancel out.
+   */
+  const drawEpoch = $derived(`${trajPlayhead}:${trajXyzEpoch}:${previewGen}:${poseEpoch}`)
+
   /** Packed xyz for instance reprs (no per-atom object clone). */
   /** @param {import('../lib/backendApi.js').View} view */
   function trajXyzForView(view) {
@@ -6178,7 +6268,10 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     void trajAlign.mode
     const level = clampTrajSmooth(view.trajSmooth)
     const restoreH = trajSmoothRestoreHEnabled(view.trajSmoothRestoreH)
-    const key = `${owner.id}:${level}:${restoreH ? 1 : 0}:${trajAlign.apply ? 1 : 0}`
+    const indices = visibleTrajIndices(owner)
+    const covered = indices ? trajVisibleIndexCache.key : 'all'
+    // The epoch also changes when a frame that was still loading arrives.
+    const key = `${owner.id}:${level}:${restoreH ? 1 : 0}:${trajAlign.apply ? 1 : 0}:${covered}:${trajXyzEpoch}`
     if (
       trajBlendShared.key === key &&
       trajBlendShared.playhead === trajPlayhead &&
@@ -6198,7 +6291,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       prev: trajBlendShared.xyz,
       box: parseBoxLengths(owner.trajectory?.box),
       out: scratch,
-      indices: visibleTrajIndices(owner),
+      indices,
       restoreH
     })
     if (!blended) return null
@@ -6297,6 +6390,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     void trajXyzEpoch
     void trajAlign.apply
     void previewPositions
+    void poseEpoch
     const owner = findStructure(structures, view.structureId) ?? structure
     const sid = owner?.id ?? view.structureId ?? activeStructureId
     const previewOverlay =
@@ -6310,19 +6404,22 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     if (
       hit &&
       hit.epoch === trajXyzEpoch &&
+      hit.pose === poseEpoch &&
       hit.playhead === trajPlayhead &&
       hit.level === level &&
       hit.restoreH === restoreH &&
       hit.each === each &&
       hit.sel === sel &&
       hit.sourceAtoms === view.atoms &&
+      hit.sourceBonds === view.bonds &&
+      hit.sourceResidues === view.residues &&
       hit.ownerAtoms === owner?.atoms &&
       hit.preview === previewOverlay
     ) {
       return hit.result
     }
 
-    const xyz = trajXyzForView(view)
+    const xyz = trajXyzForView(view) ?? posedXyz(owner?.atoms)
     let atoms = view.atoms
     let bonds = view.bonds
     let residues = view.residues ?? []
@@ -6373,12 +6470,15 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     if (cacheKey) {
       viewDrawCache.set(cacheKey, {
         epoch: trajXyzEpoch,
+        pose: poseEpoch,
         playhead: trajPlayhead,
         level,
         restoreH,
         each,
         sel,
         sourceAtoms: view.atoms,
+        sourceBonds: view.bonds,
+        sourceResidues: view.residues,
         ownerAtoms: owner?.atoms,
         preview: previewOverlay,
         result
@@ -6389,6 +6489,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
 
   /** @param {import('../lib/backendApi.js').View} view */
   function viewAtoms(view) {
+    void poseEpoch
     if (view?.selectionEachFrame) return viewDraw(view).atoms
     if (!view?.atoms?.length) return view?.atoms
     const owner = findStructure(structures, view.structureId) ?? structure
@@ -6433,7 +6534,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       hit.working === working &&
       hit.overlay === overlay &&
       hit.sourceAtoms === view.atoms &&
-      hit.gen === coordsGeneration
+      hit.gen === coordsGeneration + poseEpoch
     ) {
       return hit.result
     }
@@ -6473,7 +6574,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
         working,
         overlay,
         sourceAtoms: view.atoms,
-        gen: coordsGeneration,
+        gen: coordsGeneration + poseEpoch,
         result: out
       })
     }
@@ -6732,6 +6833,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
   /** 3-D centroid of the current selection, using preview positions if available. */
   const gizmoCentroid = $derived.by(() => {
     if (!editMode || selectedGroupIndices.size === 0 || !structure) return null
+    void poseEpoch
     const atoms = structure.atoms.filter((a) => selectedGroupIndices.has(a.index))
     if (!atoms.length) return null
     const xyz = currentTrajXyz()
@@ -7504,10 +7606,15 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       const local = owner?.atoms?.length
         ? trySubsetBySelection(owner.atoms, owner.bonds, owner.residues, selection)
         : { ok: false, fallback: true }
-      const needsSS = repr === 'cartoon' || repr === 'tube'
+      const needsSS =
+        repr === 'cartoon' ||
+        repr === 'tube' ||
+        view.colorScheme?.name === 'ss' ||
+        (repr === 'surface' && view.surfaceSource === 'backbone')
       const localHasSec =
         Array.isArray(local.residues) && local.residues.some((r) => r && String(r.sec || '').trim())
-      // Local protein subsets often lack DSSP `sec`; cartoon/tube still need a SS fetch.
+      // Local protein subsets often lack DSSP `sec`, which ribbons, backbone
+      // surfaces, and secondary structure colors need.
       if (local.ok && !(needsSS && (!local.residues?.length || !localHasSec))) {
         view.atoms = local.atoms
         view.bonds = local.bonds
@@ -7538,36 +7645,12 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     if (changed) views = [...views]
   }
 
-  /**
-   * Keep representation atom XYZ in sync with the working structure after animation scrub.
-   * @param {string | null | undefined} structureId
-   * @param {Array<{ index?: number, x: number, y: number, z: number }>} newAtoms
-   */
-  function syncViewsAtomsFromStructure(structureId, newAtoms) {
-    if (!structureId || !newAtoms?.length) return
-    for (const v of views) {
-      if (v._isSelHighlight) continue
-      if (v.structureId !== structureId) continue
-      skipNextPathFetch.add(v.id)
-      skipNextAtomsFetch.add(v.id)
-    }
-    const { views: next, touched } = syncViewAtomsFromStructure(views, structureId, newAtoms)
-    if (touched) {
-      views = /** @type {View[]} */ (next)
-      coordsGeneration += 1
-    }
-  }
-
-  function hasAnimMotionKeys() {
-    if (animProject.structureTracks) {
-      for (const tr of Object.values(animProject.structureTracks)) {
-        if (tr?.keys?.length) return true
-      }
-    }
-    return (animProject.keyframes?.length ?? 0) > 0
-  }
-
   function applyAnimFrame(time_s) {
+    perfTime('animation frame', () => applyAnimFrameNow(time_s))
+  }
+
+  /** @param {number} time_s */
+  function applyAnimFrameNow(time_s) {
     const primaryId = activeStructureId || animProject.structures?.[0]?.id || null
     if (primaryId) ensureBaseAtomCoords(primaryId)
     applyAnimationAtTime(animProject, time_s, {
@@ -7581,6 +7664,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
         structures
       }),
       baseCoords: baseAtomCoords,
+      baseCoordsOf: (structureId) => ensureBaseAtomCoords(structureId),
       primaryStructureId: primaryId,
       applyFraming: (framing) => {
         if (!camera) return
@@ -7601,30 +7685,9 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       setMeasurements: (nextMeasurements) => {
         measurements = /** @type {typeof measurements} */ (nextMeasurements)
       },
-      setCoordOverlay: (patch) => {
+      setCoordOverlays: (patches) => {
         // Mirror color/repr: once keyframes exist, timeline assert keyframe coords
         // and discard unsaved atom moves (capture stores them again on the next keyframe).
-        previewPositions = null
-        _dragStartPositions = null
-        const { apply, signature } = shouldApplyCoordPatch(lastAnimCoordSig, patch ?? null)
-        if (!apply) return
-        lastAnimCoordSig = signature
-        if (hasAnimMotionKeys() && structure?.atoms?.length && baseAtomCoords.size) {
-          const atoms = atomsFromBaseAndPatch(structure.atoms, baseAtomCoords, patch ?? null)
-          patchActiveStructure({ atoms })
-          animCoordOverlay = null
-          if (activeStructureId) animCoordOverlayByStructure.delete(activeStructureId)
-          syncViewsAtomsFromStructure(activeStructureId, atoms)
-          coordUndoStack.clear()
-          coordsDirty = !!diffFromBase(baseAtomCoords, atoms)
-        } else {
-          animCoordOverlay = coordPatchToPreviewArray(patch)
-          if (activeStructureId && animCoordOverlay) {
-            animCoordOverlayByStructure.set(activeStructureId, animCoordOverlay)
-          }
-        }
-      },
-      setCoordOverlays: (patches) => {
         previewPositions = null
         _dragStartPositions = null
         const map = patches && typeof patches === 'object' ? patches : {}
@@ -7641,44 +7704,57 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
           ...Object.keys(map),
           ...baseAtomCoordsByStructure.keys()
         ])
-        let nextStructures = structures
-        /** @type {Map<string, typeof structures[0]['atoms']>} */
-        const atomsBySid = new Map()
+        let moved = false
         for (const sid of ids) {
-          const entry = findStructure(nextStructures, sid)
+          const entry = findStructure(structures, sid)
           const base = ensureBaseAtomCoords(sid)
           if (!entry?.atoms?.length || !base?.size) {
             if (map[sid]) animCoordOverlayByStructure.set(sid, coordPatchToPreviewArray(map[sid]))
             else animCoordOverlayByStructure.delete(sid)
             continue
           }
-          const patch = map[sid] ?? null
-          const atoms = atomsFromBaseAndPatch(entry.atoms, base, patch)
-          atomsBySid.set(sid, atoms)
-          nextStructures = nextStructures.map((s) => (s.id === sid ? { ...s, atoms } : s))
+          const pose = applyPose(entry.atoms, base, map[sid] ?? null)
+          if (pose.moved) {
+            moved = true
+            for (const v of views) if (v.structureId === sid) followPose(entry.atoms, v.atoms)
+          }
           animCoordOverlayByStructure.delete(sid)
+          if (sid === activeStructureId) coordsDirty = pose.offBase
         }
-        structures = nextStructures
         animCoordOverlay = null
-        for (const [sid, atoms] of atomsBySid) {
-          syncViewsAtomsFromStructure(sid, atoms)
-        }
-        if (activeStructureId) {
-          coordsDirty = !!diffFromBase(baseAtomCoords, structure?.atoms ?? [])
-          coordUndoStack.clear()
-        }
+        if (moved) poseEpoch += 1
+        if (activeStructureId) coordUndoStack.clear()
       },
-      setTrajFrame: (frame) => {
-        trajSeekWaiter = seekTrajFrame(frame, {
-          playing: animPlaying || trajPlaying || animExporting,
-          persist: !animExporting,
-          holdCache: animExporting
-        })
-      }
+      setTrajFrame: showAnimTrajFrame
     }, animProject.viewTracks ?? [])
     if (views.some((v) => !v._isSelHighlight && !(v.atoms?.length))) {
       void refreshAnimationViewAtoms()
     }
+  }
+
+  /**
+   * Show the trajectory frame of an animation time, which can fall between two
+   * frames.
+   * @param {number} frame
+   */
+  function showAnimTrajFrame(frame) {
+    const n = trajStructure?.trajectory?.logicalFrameCount ?? 0
+    if (!trajCache || n <= 0) return
+    // Only smoothing uses the position between two frames.
+    let target = maxTrajSmoothInUse() > 0 ? frame : Math.round(frame)
+    const running = animPlaying && !animExporting && animPlayhead < animProject.duration_s
+    if (running && !trajCache.has(Math.round(target))) {
+      // Keep moving with the frames already loaded instead of waiting for this one.
+      void trajCache.prefetch(Math.round(target), TRAJ_PREFETCH_PLAY, { sequential: true })
+      const pick = pickDisplayFrame(target, n, (i) => trajCache.has(i), trajDisplayFrame)
+      if (pick.hold) return
+      target = pick.frame
+    }
+    trajSeekWaiter = seekTrajFrame(target, {
+      playing: animPlaying || trajPlaying || animExporting,
+      persist: !animExporting,
+      holdCache: animPlaying || animExporting
+    })
   }
 
   async function applyAnimFrameLive(time_s) {
@@ -7704,6 +7780,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       stopAnimPlayback()
       animateMode = false
       animPendingAuthoredViewIds = null
+      const hadOverlay = animCoordOverlay !== null
       animCoordOverlay = null
       // Keep the same view objects. Cloning faded rows remounts ViewItem
       // effects and storms /get-structure (yellow spinners that never clear).
@@ -7711,7 +7788,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       // the user hid before or during the animation.
       restoreViewsAfterLeavingAnimate(views, animProject.keyframes, animPlayhead)
       lastAnimCoordSig = undefined
-      coordsGeneration += 1
+      if (hadOverlay) coordsGeneration += 1
       return
     }
     if (!structure) return
@@ -7770,7 +7847,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       ensureBaseAtomCoords(structureId)
       const captureAtoms =
         (structureId && findStructure(structures, structureId)?.atoms) || structure?.atoms || []
-      const coordPatch = diffFromBase(baseAtomCoords, captureAtoms)
+      const coordPatch = rawCoordPatch(diffFromBase(baseAtomCoords, captureAtoms))
 
       ensureChannelTracks()
       const focus = animActiveTrack
@@ -8020,6 +8097,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     if (!hit) return
     let time_s = Math.min(animProject.duration_s, hit.key.time_s + 0.25)
     const dup = { ...JSON.parse(JSON.stringify(hit.key)), id: crypto.randomUUID(), time_s }
+    if (dup.coordPatch) dup.coordPatch = rawCoordPatch(dup.coordPatch)
     animProject = upsertChannelKeyOnProject(animProject, hit.channel, dup)
     animPlayhead = time_s
     applyAnimFrame(time_s)
@@ -8442,6 +8520,11 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       workingDir || parentOfFile(filePath || '') || undefined
     )
     if (!dlg || dlg.canceled || !dlg.filePath) return
+    await loadAnimationFile(dlg.filePath)
+  }
+
+  /** @param {string} path */
+  async function loadAnimationFile(path) {
     sceneRestoring = true
     sceneRestoringPhase = 'Opening animation…'
     sceneRestoringDetail = ''
@@ -8449,7 +8532,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     sceneRestoringTotal = 0
     startOverlayElapsed()
     try {
-      const data = await window.api.readJson(dlg.filePath)
+      const data = await window.api.readJson(path)
       const project = normalizeProject(data)
       // Animation projects are tied to a specific structure. Load it automatically
       // (including its topology) so a project can be opened standalone without
@@ -8502,7 +8585,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       animateMode = true
       sceneRestoringPhase = 'Finishing materials…'
       await waitForViewerIdle({ idleFrames: 4, timeoutMs: 20000, settleMs: 80 })
-      logEvent('info', 'view', 'Loaded animation project', dlg.filePath)
+      logEvent('info', 'view', 'Loaded animation project', path)
     } catch (ex) {
       if (ex instanceof Error && ex.message.includes('cancelled')) return
       alert(ex instanceof Error ? ex.message : String(ex))
@@ -9909,20 +9992,29 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
         >
           <TrajPlayBridge />
           <CameraRig framing={camera} />
-          {#each views.filter((v) => v.visible !== false && (v.opacity ?? 1) > 0.001) as view (view.id)}
+          <ShaderWarmup />
+          {#each views.filter((v) => isDrawn(v) || (v.atoms?.length && preparedTypes.has(String(v.id)))) as view (view.id)}
             {@const draw = viewDraw(view)}
-            {@const layers = representationDrawLayers(view)}
+            {@const drawAtoms = draw.atoms}
+            {@const drawBonds = draw.bonds}
+            {@const drawResidues = draw.residues ?? NO_RESIDUES}
+            {@const drawXyz = draw.xyz}
+            {@const layers = withPreparedLayers(
+              isDrawn(view) ? representationDrawLayers(view) : [],
+              preparedTypes.get(String(view.id))
+            )}
             <ViewClipApply clip={view.clip} visible={isOwnerStructureVisible(view)}>
             {#each layers as layer (`${view.id}:${layer.key}`)}
-            {#key `${layer.type}-${layer.key}-${coordsGeneration}`}
+            <RepresentationLayer visible={layer.opacity > 0.001} fadesSoon={layers.length > 1}>
+            {#key coordsGeneration}
             {#if layer.type === 'ball-stick'}
               <BallStick
-                atoms={draw.atoms}
-                xyz={draw.xyz}
-                xyzEpoch={trajPlayhead + trajXyzEpoch + previewGen}
+                atoms={drawAtoms}
+                xyz={drawXyz}
+                xyzEpoch={drawEpoch}
                 trajSmooth={clampTrajSmooth(view.trajSmooth)}
                 trajSmoothRestoreH={trajSmoothRestoreHEnabled(view.trajSmoothRestoreH)}
-                bonds={draw.bonds}
+                bonds={drawBonds}
                 getColor={view.colorScheme.resolver}
                 colorRevision={view._colorSchemeSig ?? view.colorScheme?.color ?? ''}
                 quality={view.quality ?? 3}
@@ -9944,12 +10036,12 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
               />
             {:else if layer.type === 'licorice'}
               <Licorice
-                atoms={draw.atoms}
-                xyz={draw.xyz}
-                xyzEpoch={trajPlayhead + trajXyzEpoch + previewGen}
+                atoms={drawAtoms}
+                xyz={drawXyz}
+                xyzEpoch={drawEpoch}
                 trajSmooth={clampTrajSmooth(view.trajSmooth)}
                 trajSmoothRestoreH={trajSmoothRestoreHEnabled(view.trajSmoothRestoreH)}
-                bonds={draw.bonds}
+                bonds={drawBonds}
                 getColor={view.colorScheme.resolver}
                 colorRevision={view._colorSchemeSig ?? view.colorScheme?.color ?? ''}
                 quality={view.quality ?? 3}
@@ -9969,12 +10061,12 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
               />
             {:else if layer.type === 'cartoon'}
               <Cartoon
-                atoms={draw.atoms}
-                xyz={draw.xyz}
-                xyzEpoch={trajPlayhead + trajXyzEpoch + previewGen}
+                atoms={drawAtoms}
+                xyz={drawXyz}
+                xyzEpoch={drawEpoch}
                 trajSmooth={clampTrajSmooth(view.trajSmooth)}
                 trajSmoothRestoreH={trajSmoothRestoreHEnabled(view.trajSmoothRestoreH)}
-                residues={draw.residues ?? []}
+                residues={drawResidues}
                 getColor={view.colorScheme.resolver}
                 colorRevision={view._colorSchemeSig ?? ''}
                 helixWidth={view.helixWidth ?? 1.0}
@@ -9994,12 +10086,12 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
               />
             {:else if layer.type === 'tube'}
               <Tube
-                atoms={draw.atoms}
-                xyz={draw.xyz}
-                xyzEpoch={trajPlayhead + trajXyzEpoch + previewGen}
+                atoms={drawAtoms}
+                xyz={drawXyz}
+                xyzEpoch={drawEpoch}
                 trajSmooth={clampTrajSmooth(view.trajSmooth)}
                 trajSmoothRestoreH={trajSmoothRestoreHEnabled(view.trajSmoothRestoreH)}
-                residues={draw.residues ?? []}
+                residues={drawResidues}
                 getColor={view.colorScheme.resolver}
                 colorRevision={view._colorSchemeSig ?? ''}
                 tubeRadius={view.tubeRadius ?? 0.9}
@@ -10017,9 +10109,9 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
               />
             {:else if layer.type === 'vdw'}
               <VdwSpheres
-                atoms={draw.atoms}
-                xyz={draw.xyz}
-                xyzEpoch={trajPlayhead + trajXyzEpoch + previewGen}
+                atoms={drawAtoms}
+                xyz={drawXyz}
+                xyzEpoch={drawEpoch}
                 trajSmooth={clampTrajSmooth(view.trajSmooth)}
                 trajSmoothRestoreH={trajSmoothRestoreHEnabled(view.trajSmoothRestoreH)}
                 getColor={view.colorScheme.resolver}
@@ -10039,10 +10131,11 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
               />
             {:else if layer.type === 'surface'}
               <OrganicSurface
-                atoms={draw.atoms}
-                xyzEpoch={trajPlayhead + trajXyzEpoch + previewGen}
+                atoms={drawAtoms}
+                xyz={drawXyz}
+                xyzEpoch={drawEpoch}
                 deferRemesh={!view.selectionEachFrame && (trajScrubbing || trajPlaying) && !animExporting}
-                residues={draw.residues ?? []}
+                residues={drawResidues}
                 getColor={view.colorScheme.resolver}
                 colorRevision={view._colorSchemeSig ?? ''}
                 quality={view.quality ?? 3}
@@ -10062,9 +10155,9 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
               />
             {:else if layer.type === 'points'}
               <AtomPoints
-                atoms={draw.atoms}
-                xyz={draw.xyz}
-                xyzEpoch={trajPlayhead + trajXyzEpoch + previewGen}
+                atoms={drawAtoms}
+                xyz={drawXyz}
+                xyzEpoch={drawEpoch}
                 trajSmooth={clampTrajSmooth(view.trajSmooth)}
                 trajSmoothRestoreH={trajSmoothRestoreHEnabled(view.trajSmoothRestoreH)}
                 getColor={view.colorScheme.resolver}
@@ -10076,10 +10169,13 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
               />
             {/if}
             {/key}
+            </RepresentationLayer>
             {/each}
             {#if isGlowingMaterial(view.material) && resolveGlowingMaterial(view.material).glowEmitLight !== false && (view.opacity ?? 1) > 0.001}
               <AtomGlowLights
-                atoms={draw.atoms}
+                atoms={drawAtoms}
+                xyz={drawXyz}
+                xyzEpoch={drawEpoch}
                 getColor={view.colorScheme.resolver}
                 colorRevision={view._colorSchemeSig ?? ''}
                 intensity={(resolveGlowingMaterial(view.material).glowLightIntensity ?? GLOWING_MATERIAL_DEFAULTS.glowLightIntensity) * Math.min(1, view.opacity ?? 1)}

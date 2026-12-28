@@ -1,3 +1,5 @@
+import { vertexNormals } from './vertexNormals.js'
+
 /**
  * Stylized organic molecular surface: Gaussian metaball field + marching cubes.
  * Continuous skin (not discrete spheres). Inflate controls puffiness vs tight vdW.
@@ -595,57 +597,6 @@ export function buildBackboneSurfaceProbes(atoms, residues, opts = {}) {
 }
 
 /**
- * @param {Float32Array} positions
- * @param {Uint32Array} indices
- * @returns {Float32Array}
- */
-function computeVertexNormals(positions, indices) {
-  const normals = new Float32Array(positions.length)
-  for (let t = 0; t < indices.length; t += 3) {
-    const i0 = indices[t] * 3
-    const i1 = indices[t + 1] * 3
-    const i2 = indices[t + 2] * 3
-    const ax = positions[i0]
-    const ay = positions[i0 + 1]
-    const az = positions[i0 + 2]
-    const bx = positions[i1]
-    const by = positions[i1 + 1]
-    const bz = positions[i1 + 2]
-    const cx = positions[i2]
-    const cy = positions[i2 + 1]
-    const cz = positions[i2 + 2]
-    const e1x = bx - ax
-    const e1y = by - ay
-    const e1z = bz - az
-    const e2x = cx - ax
-    const e2y = cy - ay
-    const e2z = cz - az
-    const nxn = e1y * e2z - e1z * e2y
-    const nyn = e1z * e2x - e1x * e2z
-    const nzn = e1x * e2y - e1y * e2x
-    normals[i0] += nxn
-    normals[i0 + 1] += nyn
-    normals[i0 + 2] += nzn
-    normals[i1] += nxn
-    normals[i1 + 1] += nyn
-    normals[i1 + 2] += nzn
-    normals[i2] += nxn
-    normals[i2 + 1] += nyn
-    normals[i2 + 2] += nzn
-  }
-  for (let i = 0; i < normals.length; i += 3) {
-    const x = normals[i]
-    const y = normals[i + 1]
-    const z = normals[i + 2]
-    const len = Math.hypot(x, y, z) || 1
-    normals[i] = x / len
-    normals[i + 1] = y / len
-    normals[i + 2] = z / len
-  }
-  return normals
-}
-
-/**
  * @param {number} [smoothLevel]
  * @param {number} [triCount]
  * @returns {{
@@ -786,7 +737,8 @@ export function taubinSmoothPositions(
  * @param {Float32Array} positions
  * @param {Float32Array} colors
  * @param {Uint32Array | number[]} indices
- * @returns {{ positions: Float32Array, colors: Float32Array, indices: Uint32Array }}
+ * @returns {{ positions: Float32Array, colors: Float32Array, indices: Uint32Array, parents: Uint32Array }}
+ *   `parents` holds the two vertices behind each added one
  */
 export function subdivideSurfaceMesh(positions, colors, indices) {
   const pos = Array.from(positions)
@@ -794,6 +746,8 @@ export function subdivideSurfaceMesh(positions, colors, indices) {
   const col = hasColors ? Array.from(colors) : []
   /** @type {number[]} */
   const newIdx = []
+  /** @type {number[]} */
+  const parents = []
   /** @type {Map<string, number>} */
   const cache = new Map()
   const mid = (a, b) => {
@@ -805,6 +759,7 @@ export function subdivideSurfaceMesh(positions, colors, indices) {
     const ia = a * 3
     const ib = b * 3
     const vi = (pos.length / 3) | 0
+    parents.push(a, b)
     pos.push(
       (positions[ia] + positions[ib]) * 0.5,
       (positions[ia + 1] + positions[ib + 1]) * 0.5,
@@ -832,7 +787,8 @@ export function subdivideSurfaceMesh(positions, colors, indices) {
   return {
     positions: new Float32Array(pos),
     colors: hasColors ? new Float32Array(col) : new Float32Array(0),
-    indices: new Uint32Array(newIdx)
+    indices: new Uint32Array(newIdx),
+    parents: new Uint32Array(parents)
   }
 }
 
@@ -842,18 +798,21 @@ export function subdivideSurfaceMesh(positions, colors, indices) {
  * @param {Float32Array} colors
  * @param {Uint32Array | number[]} indices
  * @param {number} [smoothLevel]
- * @returns {{ positions: Float32Array, colors: Float32Array, indices: Uint32Array }}
+ * @returns {{ positions: Float32Array, colors: Float32Array, indices: Uint32Array, parents: Uint32Array | null }}
  */
 export function applySurfaceMeshSmoothing(positions, colors, indices, smoothLevel = 0, clip) {
   const plan = resolveSurfaceSmoothPlan(smoothLevel, (indices.length / 3) | 0)
   let pos = positions
   let col = colors
   let idx = indices instanceof Uint32Array ? indices : new Uint32Array(indices)
-  for (let p = 0; p < plan.subdivPasses; p++) {
+  /** @type {Uint32Array | null} */
+  let parents = null
+  if (plan.subdivPasses > 0) {
     const next = subdivideSurfaceMesh(pos, col, idx)
     pos = next.positions
     col = next.colors
     idx = next.indices
+    parents = next.parents
   }
   if (plan.taubinIters > 0) {
     pos = taubinSmoothPositions(
@@ -866,7 +825,7 @@ export function applySurfaceMeshSmoothing(positions, colors, indices, smoothLeve
       clip?.margin ?? 0
     )
   }
-  return { positions: pos, colors: col, indices: idx }
+  return { positions: pos, colors: col, indices: idx, parents }
 }
 
 /**
@@ -939,7 +898,7 @@ function computeSmoothSurfaceNormals(
   inflateBlend,
   normalBlend
 ) {
-  const face = flipNormalsInPlace(computeVertexNormals(positions, indices))
+  const face = flipNormalsInPlace(vertexNormals(positions, indices))
   const t = Math.max(0, Math.min(1, Number(normalBlend) || 0))
   if (t <= 1e-6 || !centers?.length) return face
 
@@ -1111,22 +1070,78 @@ export function meshBboxExtent(positions) {
  * } | null}
  */
 export function buildOrganicSurface(opts) {
-  const rawAtoms = opts.atoms
-  if (!rawAtoms?.length) return null
+  const seeds = surfaceSeeds(opts)
+  const mesh = buildSurfaceMesh(seeds, opts)
+  if (!mesh) return null
+  const { owners, ...rest } = mesh
+  const colors = new Float32Array(rest.positions.length)
+  paintSurface(colors, owners, seeds, opts.getColor ?? (() => NO_ATOM_RGB))
+  return { ...rest, colors }
+}
 
-  const source = opts.surfaceSource === 'backbone' ? 'backbone' : 'atoms'
-  let atoms
-  if (source === 'backbone') {
+/** Color where no atom is close enough. */
+const NO_ATOM_RGB = { r: 0.75, g: 0.75, b: 0.8 }
+
+/**
+ * The spheres a surface wraps: heavy atoms, or points along the backbone.
+ * @param {{ atoms: SurfaceAtom[], residues?: any[], quality?: number, surfaceSource?: SurfaceSource, includeHydrogen?: boolean }} opts
+ * @returns {SurfaceAtom[]}
+ */
+export function surfaceSeeds(opts) {
+  const { atoms, residues } = opts
+  if (!atoms?.length) return []
+  if (opts.surfaceSource === 'backbone') {
     const q = Math.max(1, Math.min(5, Math.round(Number(opts.quality) || 3)))
-    const pathSamples = 1 + q
-    atoms = buildBackboneSurfaceProbes(rawAtoms, opts.residues || [], { pathSamples })
-    // No CA / no protein: fall back to atomic vdW surface.
-    if (!atoms.length) {
-      atoms = filterSurfaceAtoms(rawAtoms, { includeHydrogen: opts.includeHydrogen === true })
-    }
-  } else {
-    atoms = filterSurfaceAtoms(rawAtoms, { includeHydrogen: opts.includeHydrogen === true })
+    const probes = buildBackboneSurfaceProbes(atoms, residues || [], { pathSamples: 1 + q })
+    // No backbone: use the atoms instead.
+    if (probes.length) return probes
   }
+  return filterSurfaceAtoms(atoms, { includeHydrogen: opts.includeHydrogen === true })
+}
+
+/**
+ * Color surface vertices from the atoms they belong to.
+ * @param {Float32Array} colors written in place
+ * @param {Int32Array} owners two seed positions per vertex, or -1
+ * @param {SurfaceAtom[]} seeds
+ * @param {ColorFn} getColor
+ */
+export function paintSurface(colors, owners, seeds, getColor) {
+  const rgb = new Float32Array(seeds.length * 3)
+  for (let i = 0; i < seeds.length; i++) {
+    const c = getColor(seeds[i])
+    rgb[i * 3] = c.r
+    rgb[i * 3 + 1] = c.g
+    rgb[i * 3 + 2] = c.b
+  }
+  const none = [NO_ATOM_RGB.r, NO_ATOM_RGB.g, NO_ATOM_RGB.b]
+  const vertexCount = owners.length / 2
+  for (let v = 0; v < vertexCount; v++) {
+    const a = owners[v * 2]
+    const b = owners[v * 2 + 1]
+    for (let k = 0; k < 3; k++) {
+      const ca = a >= 0 ? rgb[a * 3 + k] : none[k]
+      const cb = b >= 0 ? rgb[b * 3 + k] : none[k]
+      colors[v * 3 + k] = (ca + cb) * 0.5
+    }
+  }
+}
+
+/**
+ * The surface shape around `atoms`, without colors.
+ * @param {SurfaceAtom[]} atoms
+ * @param {{ quality?: number, surfaceInflate?: number, surfaceSubdivision?: number }} opts
+ * @returns {{
+ *   positions: Float32Array,
+ *   normals: Float32Array,
+ *   indices: Uint32Array,
+ *   owners: Int32Array,
+ *   step: number,
+ *   isolevel: number,
+ *   atomCount: number
+ * } | null}
+ */
+export function buildSurfaceMesh(atoms, opts) {
   if (!atoms.length) return null
 
   const { radiusScale, isolevel, sigmaFactor, isoRadiusFactor, blend } = inflateParams(
@@ -1145,15 +1160,7 @@ export function buildOrganicSurface(opts) {
   const ny = Math.max(2, Math.floor((bounds.maxY - bounds.minY) / step) + 1)
   const nz = Math.max(2, Math.floor((bounds.maxZ - bounds.minZ) / step) + 1)
 
-  const getColor =
-    opts.getColor ||
-    (() => ({
-      r: 0.75,
-      g: 0.75,
-      b: 0.8
-    }))
-
-  /** @type {{ x: number, y: number, z: number, rEff: number, invTwoSig2: number, cutoff2: number, cr: number, cg: number, cb: number }[]} */
+  /** @type {{ x: number, y: number, z: number, rEff: number, invTwoSig2: number, cutoff2: number }[]} */
   const centers = new Array(atoms.length)
   let maxCutoff = 0
   for (let i = 0; i < atoms.length; i++) {
@@ -1163,17 +1170,13 @@ export function buildOrganicSurface(opts) {
     // Cutoff must reach the isosurface (+ neighbor bleed for sum-field bridges).
     const cutoff = rEff * Math.max(sigmaFactor * 3.2, isoRadiusFactor * 1.2 + 0.35)
     maxCutoff = Math.max(maxCutoff, cutoff)
-    const col = getColor(a)
     centers[i] = {
       x: a.x,
       y: a.y,
       z: a.z,
       rEff,
       invTwoSig2: 1 / (2 * sigma * sigma),
-      cutoff2: cutoff * cutoff,
-      cr: col.r,
-      cg: col.g,
-      cb: col.b
+      cutoff2: cutoff * cutoff
     }
   }
 
@@ -1253,7 +1256,7 @@ export function buildOrganicSurface(opts) {
   /** @type {number[]} */
   const posList = []
   /** @type {number[]} */
-  const colList = []
+  const ownerList = []
   /** @type {number[]} */
   const idxList = []
 
@@ -1283,13 +1286,7 @@ export function buildOrganicSurface(opts) {
     const t = Math.abs(denom) < 1e-12 ? 0.5 : (isolevel - v0) / denom
     const vi = posList.length / 3
     posList.push(x0 + t * (x1 - x0), y0 + t * (y1 - y0), z0 + t * (z1 - z0))
-    const ai = t < 0.5 ? n0 : n1
-    if (ai >= 0) {
-      const c = centers[ai]
-      colList.push(c.cr, c.cg, c.cb)
-    } else {
-      colList.push(0.75, 0.75, 0.8)
-    }
+    ownerList.push(t < 0.5 ? n0 : n1)
     return vi
   }
 
@@ -1386,8 +1383,8 @@ export function buildOrganicSurface(opts) {
     return {
       positions: new Float32Array(0),
       normals: new Float32Array(0),
-      colors: new Float32Array(0),
       indices: new Uint32Array(0),
+      owners: new Int32Array(0),
       step,
       isolevel,
       atomCount: atoms.length
@@ -1395,16 +1392,15 @@ export function buildOrganicSurface(opts) {
   }
 
   const rawPositions = new Float32Array(posList)
-  const rawColors = new Float32Array(colList)
   const rawIndices = new Uint32Array(idxList)
   const smoothPlan = resolveSurfaceSmoothPlan(smoothLevel, (rawIndices.length / 3) | 0)
-  const smoothed = applySurfaceMeshSmoothing(rawPositions, rawColors, rawIndices, smoothLevel, {
+  const smoothed = applySurfaceMeshSmoothing(rawPositions, NO_COLORS, rawIndices, smoothLevel, {
     bounds,
     margin: step * 0.75
   })
   const positions = smoothed.positions
-  const colors = smoothed.colors
   const indices = smoothed.indices
+  const owners = vertexOwners(ownerList, smoothed.parents)
   const normals = computeSmoothSurfaceNormals(
     positions,
     indices,
@@ -1417,5 +1413,22 @@ export function buildOrganicSurface(opts) {
     smoothPlan.normalBlend
   )
 
-  return { positions, normals, colors, indices, step, isolevel, atomCount: atoms.length }
+  return { positions, normals, indices, owners, step, isolevel, atomCount: atoms.length }
+}
+
+const NO_COLORS = new Float32Array(0)
+
+/**
+ * Two owners per vertex. They differ only for vertices added between two others.
+ * @param {number[]} ownerList
+ * @param {Uint32Array | null} parents
+ */
+function vertexOwners(ownerList, parents) {
+  const count = ownerList.length
+  const owners = new Int32Array((count + (parents ? parents.length / 2 : 0)) * 2)
+  for (let v = 0; v < count; v++) owners[v * 2] = owners[v * 2 + 1] = ownerList[v]
+  if (parents) {
+    for (let k = 0; k < parents.length; k++) owners[count * 2 + k] = ownerList[parents[k]]
+  }
+  return owners
 }

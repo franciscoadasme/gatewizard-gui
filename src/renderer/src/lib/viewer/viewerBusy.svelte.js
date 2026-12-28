@@ -6,6 +6,22 @@ export const viewerBusy = $state({
 
 let _depth = 0
 
+/** Work that finishes later but does not need a notice over the viewer. */
+let _background = 0
+
+/**
+ * Count background drawing work, so exports and saved images wait for it.
+ * @template T
+ * @param {Promise<T>} work
+ * @returns {Promise<T>}
+ */
+export function trackViewerWork(work) {
+  _background += 1
+  return work.finally(() => {
+    _background -= 1
+  })
+}
+
 /**
  * tick() updates the DOM but does not paint. Wait until the next frame has
  * been drawn so a notice is visible before main-thread work freezes the page.
@@ -67,7 +83,7 @@ export function waitForViewerIdle(opts = {}) {
 
     function tick() {
       if (!startedCounting) return
-      if (!viewerBusy.active) {
+      if (!viewerBusy.active && _background === 0) {
         idle += 1
         if (idle >= idleFrames) {
           resolve(true)

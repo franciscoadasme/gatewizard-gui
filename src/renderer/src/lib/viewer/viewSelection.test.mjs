@@ -35,7 +35,7 @@ test('resolveViewAtomSubset does not attach a full huge trajectory as all', () =
   assert.equal(resolveViewAtomSubset(owner, 'all', 'points').atoms.length, atoms.length)
   const hit = resolveViewAtomSubset(owner, 'protein and resid 1')
   assert.deepEqual(
-    hit.atoms.map((a) => a.index),
+    [...hit.atoms.map((a) => a.index)],
     [0]
   )
 })

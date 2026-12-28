@@ -1,5 +1,5 @@
 import { Vector3 } from 'three'
-import { readAtomXyz } from './trajectoryFrames.js'
+import { atomColumns } from './atomColumns.js'
 
 /** Approximate van der Waals radii (Å) — matches VdwSpheres representation. */
 const VDW = {
@@ -274,22 +274,40 @@ export function pickAtomFromViews(views, camera, w, h, cx, cy, minThreshold = 20
     const priority = representationPickPriority(repr)
     const xyz = view.xyz
 
-    for (const atom of view.atoms) {
-      if (!isAtomPickableInView(view, atom)) continue
+    // Names and elements decide what can be picked and how close the pointer
+    // must be, so both are worked out once per distinct value.
+    const { atoms } = view
+    const columns = atomColumns(atoms)
+    const { codes: nameCodes, values: names } = columns.name
+    const { codes: elementCodes, values: elements } = columns.element
+    const pickable = names.map((name) => isAtomPickableInView(view, { name }))
+    const radiusPx = elements.map((element) =>
+      pickRadiusPx(repr, { element }, pxPerUnit, minThreshold)
+    )
+    const { index } = columns
 
-      const p = readAtomXyz(atom, xyz)
-      const vx = p.x - ox
-      const vy = p.y - oy
-      const vz = p.z - oz
+    for (let i = 0; i < atoms.length; i++) {
+      if (!pickable[nameCodes[i]]) continue
+
+      const atom = atoms[i]
+      const o = index[i] * 3
+      const packed = xyz && o >= 0 && o + 2 < xyz.length
+      const px = packed ? xyz[o] : atom.x
+      const py = packed ? xyz[o + 1] : atom.y
+      const pz = packed ? xyz[o + 2] : atom.z
+      const vx = px - ox
+      const vy = py - oy
+      const vz = pz - oz
       const along = vx * dx + vy * dy + vz * dz
       if (along < -0.5) continue
       const qx = vx - along * dx
       const qy = vy - along * dy
       const qz = vz - along * dz
-      const worldR = pickRadiusPx(repr, atom, pxPerUnit, minThreshold) / pxPerUnit
+      const pickR = radiusPx[elementCodes[i]]
+      const worldR = pickR / pxPerUnit
       if (qx * qx + qy * qy + qz * qz > worldR * worldR) continue
 
-      _world.set(p.x, p.y, p.z)
+      _world.set(px, py, pz)
       _view.copy(_world).applyMatrix4(camera.matrixWorldInverse)
       // Three.js cameras look down local -Z; behind the camera is +viewZ.
       if (_view.z > 0) continue
@@ -301,7 +319,6 @@ export function pickAtomFromViews(views, camera, w, h, cx, cy, minThreshold = 20
       const sy = (1 - (_clip.y * 0.5 + 0.5)) * h
       const d2 = (sx - cx) ** 2 + (sy - cy) ** 2
 
-      const pickR = pickRadiusPx(repr, atom, pxPerUnit, minThreshold)
       if (d2 > pickR * pickR) continue
 
       const glyphOverRibbon = isAtomGlyph(repr) && isRibbon(bestRepr)

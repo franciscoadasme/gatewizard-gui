@@ -4,7 +4,6 @@ import {
   applyPatchToAtoms,
   applyPreviewOverlayToAtoms,
   applyPreviewOverlayToPackedXyz,
-  atomsFromBaseAndPatch,
   coordPatchToMap,
   createCoordUndoStack,
   diffFromBase,
@@ -13,8 +12,7 @@ import {
   normalizeCoordPatch,
   positionsToCoordPatch,
   snapshotAtomCoords,
-  retargetViewsAfterStructureReload,
-  syncViewAtomsFromStructure
+  retargetViewsAfterStructureReload
 } from './workingCoords.js'
 
 test('diffFromBase returns only moved atoms', () => {
@@ -94,25 +92,6 @@ test('coord undo stack push/pop', () => {
   assert.deepEqual(stack.pop()?.indices, [3])
 })
 
-test('atomsFromBaseAndPatch discards unsaved moves then applies keyframe patch', () => {
-  const baseAtoms = [
-    { index: 0, x: 0, y: 0, z: 0 },
-    { index: 1, x: 1, y: 0, z: 0 }
-  ]
-  const base = snapshotAtomCoords(baseAtoms)
-  const dirty = [
-    { index: 0, x: 9, y: 9, z: 9 },
-    { index: 1, x: 1, y: 0, z: 0 }
-  ]
-  const patch = { indices: [1], xyz: [5, 0, 0] }
-  const restored = atomsFromBaseAndPatch(dirty, base, patch)
-  assert.equal(restored[0].x, 0)
-  assert.equal(restored[1].x, 5)
-  const toBaseOnly = atomsFromBaseAndPatch(dirty, base, null)
-  assert.equal(toBaseOnly[0].x, 0)
-  assert.equal(toBaseOnly[1].x, 1)
-})
-
 test('applyPreviewOverlayToAtoms writes sparse preview coords', () => {
   const atoms = [
     { index: 0, x: 0, y: 0, z: 0 },
@@ -130,32 +109,6 @@ test('applyPreviewOverlayToAtoms writes sparse preview coords', () => {
   assert.equal(packed[7], 8)
   assert.equal(packed[8], 7)
   assert.equal(xyz[6], 2)
-})
-
-test('syncViewAtomsFromStructure updates matching view.atoms for redraw', () => {
-  const views = [
-    {
-      id: 'v1',
-      structureId: 's1',
-      atoms: [
-        { index: 0, x: 0, y: 0, z: 0 },
-        { index: 1, x: 1, y: 0, z: 0 }
-      ]
-    },
-    {
-      id: 'v2',
-      structureId: 's2',
-      atoms: [{ index: 0, x: 0, y: 0, z: 0 }]
-    }
-  ]
-  const { views: next, touched } = syncViewAtomsFromStructure(views, 's1', [
-    { index: 0, x: 5, y: 0, z: 0 },
-    { index: 1, x: 6, y: 0, z: 0 }
-  ])
-  assert.equal(touched, true)
-  assert.equal(next[0].atoms[0].x, 5)
-  assert.equal(next[0].atoms[1].x, 6)
-  assert.equal(next[1].atoms[0].x, 0)
 })
 
 test('retargetViewsAfterStructureReload keeps a matching representation on the new pose', () => {

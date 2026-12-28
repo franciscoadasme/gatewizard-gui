@@ -633,6 +633,8 @@ export function interpolateView(a, b, t) {
 
 /**
  * One layer, or two opacity-weighted copies when representation type changes.
+ * A layer's key is its type, so a representation is the same layer before,
+ * during, and after a blend.
  * @param {{ representation?: { type?: string }, opacity?: number, reprBlend?: { fromType: string, toType: string, t: number } }} view
  * @returns {{ key: string, type: string, opacity: number }[]}
  */
@@ -641,11 +643,12 @@ export function representationDrawLayers(view) {
   const blend = view?.reprBlend
   const singleType = view?.representation?.type ?? 'points'
   if (!blend || blend.fromType === blend.toType || blend.t <= 0.001 || blend.t >= 0.999) {
-    return [{ key: 'single', type: blend && blend.t >= 0.999 ? blend.toType : singleType, opacity: base }]
+    const type = blend && blend.t >= 0.999 ? blend.toType : singleType
+    return [{ key: type, type, opacity: base }]
   }
   return [
-    { key: 'from', type: blend.fromType, opacity: base * (1 - blend.t) },
-    { key: 'to', type: blend.toType, opacity: base * blend.t }
+    { key: blend.fromType, type: blend.fromType, opacity: base * (1 - blend.t) },
+    { key: blend.toType, type: blend.toType, opacity: base * blend.t }
   ].filter((layer) => layer.opacity > 0.001)
 }
 

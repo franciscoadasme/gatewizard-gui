@@ -3,6 +3,7 @@
   import { Color, Group, PointLight } from 'three'
   import { onDestroy } from 'svelte'
   import { clampGlowMaxLights, selectGlowLightAtoms } from '../../lib/viewer/glowLights.js'
+  import { readAtomXyz } from '../../lib/viewer/trajectoryFrames.js'
   import { viewerWarn, warnIfManyGlowLights } from '../../lib/viewer/viewerDiagnostics.js'
   import { beginViewerBusy, endViewerBusy } from '../../lib/viewer/viewerBusy.svelte.js'
   import { untrack } from 'svelte'
@@ -23,6 +24,8 @@
   /**
    * @type {{
    *   atoms?: Atom[],
+   *   xyz?: Float32Array | null,
+   *   xyzEpoch?: number | string,
    *   getColor?: ColorScheme,
    *   colorRevision?: string | number,
    *   enabled?: boolean,
@@ -36,6 +39,8 @@
    */
   let {
     atoms = [],
+    xyz = null,
+    xyzEpoch = 0,
     getColor,
     colorRevision = '',
     enabled = true,
@@ -134,6 +139,7 @@
 
     // Same bulbs + positions: keep existing PointLights (avoids flicker).
     if (pickKey === lastPickKey && lights.length === picked.length) {
+      untrack(placeLights)
       return
     }
     lastPickKey = pickKey
@@ -191,7 +197,8 @@
           reach,
           falloff
         )
-        light.position.set(atom.x, atom.y, atom.z)
+        const at = readAtomXyz(atom, xyz)
+        light.position.set(at.x, at.y, at.z)
         groupRef.add(light)
         lights.push(light)
       }
@@ -212,6 +219,21 @@
       buildGeneration += 1
       finishBusy()
     }
+  })
+
+  function placeLights() {
+    for (let i = 0; i < lights.length; i++) {
+      const at = readAtomXyz(pickedAtoms[i], xyz)
+      lights[i].position.set(at.x, at.y, at.z)
+    }
+    invalidate()
+  }
+
+  /** Bulbs follow atoms moved by a trajectory or an animation. */
+  $effect(() => {
+    void xyzEpoch
+    void xyz
+    placeLights()
   })
 
   onDestroy(() => {

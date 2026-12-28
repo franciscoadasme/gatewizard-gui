@@ -1,23 +1,20 @@
 <script>
   import { T, useTask, useThrelte } from '@threlte/core'
-  import {
-    BackSide,
-    Color,
-    InstancedBufferAttribute,
-    InstancedMesh,
-    MeshBasicMaterial,
-    MeshStandardMaterial,
-    MeshToonMaterial,
-    SphereGeometry
-  } from 'three'
+  import { BackSide, Color, MeshBasicMaterial, MeshStandardMaterial, MeshToonMaterial } from 'three'
+  import { untrack } from 'svelte'
+  import { appSettings } from '../../../lib/appSettings.svelte.js'
   import { defaultColorScheme } from '../../../lib/colorSchemes.js'
   import { getToonGradientMap } from '../../../lib/viewer/goodsellMaterial.js'
   import { applyGlowMaterial } from '../../../lib/viewer/glowMaterial.js'
-  import { untrack } from 'svelte'
+  import { createSpheres, disposeShapes, setOpacity } from '../../../lib/viewer/instancedShapes.js'
   import {
-    collectAtomIndices,
-    writeInstanceTranslationScale
-  } from '../../../lib/viewer/trajectoryFrames.js'
+    atomColors,
+    gatherPositions,
+    perElement,
+    resizeSpheres,
+    writeSpheres
+  } from '../../../lib/viewer/instanceLayout.js'
+  import { collectAtomIndices } from '../../../lib/viewer/trajectoryFrames.js'
   import { blendPlayXyz, trajPlayClock } from '../../../lib/viewer/trajPlayClock.js'
 
   /** @typedef {{ x: number, y: number, z: number, element: string, name: string }} Atom */
@@ -69,7 +66,7 @@
   }
 
   /**
-   * @type {{atoms: Atom[], xyz?: Float32Array | null, xyzEpoch?: number, trajSmooth?: number, trajSmoothRestoreH?: boolean, getColor?: ColorScheme, colorRevision?: string | number, quality?: number, atomScale?: number, metalness?: number, roughness?: number, emissiveIntensity?: number, renderOrder?: number, depthTest?: boolean, opacity?: number, outline?: boolean, goodsell?: boolean, outlinesEnabled?: boolean, outlineColor?: string, outlineWidth?: number, glowBulb?: boolean}}
+   * @type {{atoms: Atom[], xyz?: Float32Array | null, xyzEpoch?: number | string, trajSmooth?: number, trajSmoothRestoreH?: boolean, getColor?: ColorScheme, colorRevision?: string | number, quality?: number, atomScale?: number, metalness?: number, roughness?: number, emissiveIntensity?: number, renderOrder?: number, depthTest?: boolean, opacity?: number, outline?: boolean, goodsell?: boolean, outlinesEnabled?: boolean, outlineColor?: string, outlineWidth?: number, glowBulb?: boolean}}
    */
   let {
     atoms = [],
@@ -97,235 +94,98 @@
   } = $props()
 
   const { invalidate } = useThrelte()
+  const HIGHLIGHT = new Color(0xffdd00)
 
   const count = $derived(atoms.length)
+  const exact = $derived(appSettings.exactShapes)
+  // Exact spheres have no segments, so the quality setting does not rebuild them.
+  const segments = $derived(exact ? VDW_SPHERE_Q[1] : (VDW_SPHERE_Q[quality] ?? VDW_SPHERE_Q[3]))
+  const radii = $derived(perElement(atoms, (element) => vdwRadius(element) * atomScale))
 
-  let meshRef = $state(/** @type {InstancedMesh | null} */ (null))
-  let outlineMeshRef = $state(/** @type {InstancedMesh | null} */ (null))
-  /** @type {Atom[] | null} */
-  let radiusAtoms = null
-  let radiusScale = NaN
+  let meshRef = $state.raw(/** @type {import('three').InstancedMesh | null} */ (null))
+  let outlineMeshRef = $state.raw(/** @type {import('three').InstancedMesh | null} */ (null))
   /** @type {Float32Array | null} */
-  let radiiCache = null
-  /** @type {Float32Array | null} */
-  let outlineRadiiCache = null
+  let positions = null
 
-  /**
-   * @param {Atom[]} arr
-   * @param {boolean} outline
-   */
-  function radiiFor(arr, outline) {
-    if (
-      arr === radiusAtoms &&
-      radiusScale === atomScale &&
-      radiiCache &&
-      (!outline || outlineRadiiCache)
-    ) {
-      return outline ? outlineRadiiCache : radiiCache
+  /** @param {Float32Array | null | undefined} packed */
+  function place(packed) {
+    if (!meshRef || atoms.length !== meshRef.count) return
+    positions = gatherPositions(atoms, packed, positions)
+    const matrices = /** @type {Float32Array} */ (meshRef.instanceMatrix.array)
+    writeSpheres(matrices, positions, radii)
+    meshRef.instanceMatrix.needsUpdate = true
+    if (outlineMeshRef) {
+      resizeSpheres(
+        /** @type {Float32Array} */ (outlineMeshRef.instanceMatrix.array),
+        matrices,
+        (r) => r * (1 + outlineWidth / Math.max(r, 0.5))
+      )
+      outlineMeshRef.instanceMatrix.needsUpdate = true
     }
-    radiusAtoms = arr
-    radiusScale = atomScale
-    const n = arr.length
-    const r = new Float32Array(n)
-    const or = outline ? new Float32Array(n) : null
-    for (let i = 0; i < n; i++) {
-      const rad = vdwRadius(arr[i].element) * atomScale
-      r[i] = rad
-      if (or) or[i] = rad * (1 + outlineWidth / Math.max(rad, 0.5))
-    }
-    radiiCache = r
-    outlineRadiiCache = or
-    return outline ? or : r
+    invalidate()
   }
 
-  /**
-   * @param {Float32Array} dest
-   * @param {Atom[]} arr
-   * @param {Float32Array | null | undefined} packed
-   * @param {Float32Array} radii
-   */
-  function writeVdwMatrices(dest, arr, packed, radii) {
-    const n = arr.length
-    for (let i = 0; i < n; i++) {
-      const atom = arr[i]
-      const base = typeof atom.index === 'number' ? atom.index * 3 : i * 3
-      if (packed && base + 2 < packed.length) {
-        writeInstanceTranslationScale(dest, i, packed[base], packed[base + 1], packed[base + 2], radii[i])
-      } else {
-        writeInstanceTranslationScale(dest, i, atom.x, atom.y, atom.z, radii[i])
-      }
+  function createMaterial() {
+    if (goodsell) return new MeshToonMaterial({ gradientMap: getToonGradientMap() })
+    const material = new MeshStandardMaterial({
+      metalness,
+      roughness,
+      emissiveIntensity: glowBulb ? 0 : emissiveIntensity,
+      depthTest,
+      ...(outline ? { side: BackSide } : {})
+    })
+    if (glowBulb && emissiveIntensity > 0.001) {
+      applyGlowMaterial(material, emissiveIntensity, { useSurfaceColor: true })
     }
+    return material
   }
 
   $effect(() => {
-    const n = count
-    if (n < 1) {
-      meshRef = null
-      outlineMeshRef = null
-      return
-    }
-
-    const [ws, hs] = VDW_SPHERE_Q[quality] ?? VDW_SPHERE_Q[3]
-    const geometry = new SphereGeometry(1, ws, hs)
-
-    /** @type {import('three').Material} */
-    let material
-    if (goodsell) {
-      material = new MeshToonMaterial({ gradientMap: getToonGradientMap() })
-    } else {
-      const mat = new MeshStandardMaterial({
-        metalness,
-        roughness,
-        emissiveIntensity: glowBulb ? 0 : emissiveIntensity,
-        transparent: opacity < 1,
-        opacity,
-        depthTest,
-        ...(outline ? { side: BackSide } : {})
-      })
-      if (glowBulb && emissiveIntensity > 0.001) {
-        applyGlowMaterial(mat, emissiveIntensity, { useSurfaceColor: true })
-      }
-      material = mat
-    }
-
-    const mesh = new InstancedMesh(geometry, material, n)
-    mesh.renderOrder = renderOrder
-    // Unit-sphere geometry would cull the whole cloud when the origin leaves the view.
-    mesh.frustumCulled = false
-    mesh.instanceColor = new InstancedBufferAttribute(new Float32Array(n * 3), 3)
-
-    const showOutlines = goodsell && outlinesEnabled && outlineWidth > 0
-    /** @type {InstancedMesh | null} */
-    let outlineMesh = null
-    if (showOutlines) {
-      const outlineMat = new MeshBasicMaterial({
-        color: outlineColor,
-        depthWrite: false
-      })
-      outlineMesh = new InstancedMesh(geometry.clone(), outlineMat, n)
-      outlineMesh.renderOrder = renderOrder - 1
-      outlineMesh.frustumCulled = false
-    }
-
-    const atomList = untrack(() => atoms)
-    const packed = untrack(() => xyz)
-    const dest = mesh.instanceMatrix.array
-    if (dest instanceof Float32Array) {
-      writeVdwMatrices(dest, atomList, packed, radiiFor(atomList, false) ?? new Float32Array(atomList.length))
-    }
-    const outlineDest = outlineMesh?.instanceMatrix.array
-    const outlineRadii = outlineMesh ? radiiFor(atomList, true) : null
-    if (outlineMesh && outlineDest instanceof Float32Array && outlineRadii) {
-      writeVdwMatrices(outlineDest, atomList, packed, outlineRadii)
-    }
-    const outlineCol = outlineMesh ? new Color(outlineColor) : null
-    atomList.forEach((atom, index) => {
-      mesh.setColorAt(index, untrack(() => getColor(atom)))
-      if (outlineMesh && outlineCol) outlineMesh.setColorAt(index, outlineCol)
-    })
-    mesh.instanceMatrix.needsUpdate = true
-    mesh.instanceColor.needsUpdate = true
-    if (outlineMesh) {
-      outlineMesh.instanceMatrix.needsUpdate = true
-    }
-
+    if (count < 1) return
+    const mesh = createSpheres(createMaterial(), count, { exact, segments, renderOrder })
+    const outlineMesh =
+      goodsell && outlinesEnabled && outlineWidth > 0
+        ? createSpheres(new MeshBasicMaterial({ color: outlineColor }), count, {
+            exact,
+            segments,
+            colors: false,
+            renderOrder: renderOrder - 1
+          })
+        : null
     meshRef = mesh
     outlineMeshRef = outlineMesh
-    invalidate()
-
+    untrack(() => place(xyz))
     return () => {
-      mesh.dispose()
-      outlineMesh?.dispose()
+      disposeShapes([mesh, outlineMesh])
       meshRef = null
       outlineMeshRef = null
     }
   })
-
-  /** @type {Atom[] | null} */
-  let playIdxAtoms = null
-  /** @type {Int32Array | null} */
-  let playIdx = null
-
-  /** @param {Atom[]} arr */
-  function playIndices(arr) {
-    if (arr === playIdxAtoms) return playIdx
-    playIdxAtoms = arr
-    playIdx = collectAtomIndices(arr)
-    return playIdx
-  }
-
-  /**
-   * @param {Atom[]} arr
-   * @param {Float32Array | null | undefined} packed
-   */
-  function uploadVdw(arr, packed) {
-    const mesh = meshRef
-    if (!mesh || arr.length !== mesh.count) return
-    const dest = mesh.instanceMatrix.array
-    if (!(dest instanceof Float32Array)) return
-    writeVdwMatrices(dest, arr, packed, radiiFor(arr, false) ?? new Float32Array(arr.length))
-    const outlineMesh = outlineMeshRef
-    const outlineDest = outlineMesh?.instanceMatrix.array
-    if (outlineMesh && outlineDest instanceof Float32Array) {
-      const or = radiiFor(arr, true)
-      if (or) writeVdwMatrices(outlineDest, arr, packed, or)
-      outlineMesh.instanceMatrix.needsUpdate = true
-    }
-    mesh.instanceMatrix.needsUpdate = true
-    invalidate()
-  }
 
   $effect(() => {
     void xyzEpoch
     void xyz
     if (trajPlayClock.playing) return
-    uploadVdw(atoms, xyz)
+    place(xyz)
   })
 
   useTask(() => {
     if (!trajPlayClock.playing) return
-    const arr = untrack(() => atoms)
-    uploadVdw(arr, blendPlayXyz(trajSmooth, playIndices(arr), trajSmoothRestoreH !== false))
+    place(blendPlayXyz(trajSmooth, collectAtomIndices(atoms), trajSmoothRestoreH !== false))
   })
 
-  const _tmpHL = new Color()
-
   $effect(() => {
-    const mesh = untrack(() => meshRef)
-    if (!mesh) return
-
-    const arr = untrack(() => atoms)
-    const hi = highlightIndices
-    void getColor
     void colorRevision
-    const n = arr.length
-    for (let index = 0; index < n; index++) {
-      const atom = arr[index]
-      const color = getColor(atom)
-      if (hi.size > 0 && hi.has(atom.index)) {
-        _tmpHL.setHex(0xffdd00)
-        mesh.setColorAt(index, _tmpHL)
-      } else {
-        mesh.setColorAt(index, color)
-      }
-    }
-    mesh.instanceColor.needsUpdate = true
+    if (!meshRef?.instanceColor || atoms.length !== meshRef.count) return
+    meshRef.instanceColor.array.set(atomColors(atoms, getColor, highlightIndices, HIGHLIGHT))
+    meshRef.instanceColor.needsUpdate = true
     invalidate()
   })
 
   $effect(() => {
-    const mesh = untrack(() => meshRef)
-    const outlineMesh = untrack(() => outlineMeshRef)
-    const op = opacity
-    for (const m of [mesh, outlineMesh]) {
-      if (!m) continue
-      const mat = m.material
-      if (Array.isArray(mat)) continue
-      mat.opacity = op
-      mat.transparent = op < 1
-      if ('depthWrite' in mat) mat.depthWrite = op >= 1
-      mat.needsUpdate = true
-    }
+    setOpacity([meshRef], opacity)
+    // Outlines stay behind the atoms they belong to.
+    setOpacity([outlineMeshRef], opacity, { depthWrite: false })
     invalidate()
   })
 </script>

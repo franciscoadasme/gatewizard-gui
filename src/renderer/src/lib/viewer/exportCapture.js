@@ -1,4 +1,15 @@
-import { Color } from 'three'
+import {
+  AddEquation,
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  CustomBlending,
+  GreaterDepth,
+  Mesh,
+  OneFactor,
+  ShaderMaterial,
+  ZeroFactor
+} from 'three'
 
 /** True while a figure or animation export has cleared the scene background. */
 let exportCaptureActive = false
@@ -40,13 +51,46 @@ export function isExportCaptureActive() {
 }
 
 /**
+ * Marks everything solid as fully opaque in a transparent image.
+ *
+ * Smoothed edges leave an opacity below one behind, even where another solid
+ * shape is right underneath, and that would show as bright rims. This covers
+ * the view at the far depth, so it only touches samples where something was
+ * drawn. It runs after the solid shapes and before the see-through ones.
+ */
+function createSolidFill() {
+  const geometry = new BufferGeometry()
+  geometry.setAttribute(
+    'position',
+    new BufferAttribute(new Float32Array([-1, -1, 1, 3, -1, 1, -1, 3, 1]), 3)
+  )
+  const material = new ShaderMaterial({
+    vertexShader: 'void main() { gl_Position = vec4(position, 1.0); }',
+    fragmentShader: 'void main() { gl_FragColor = vec4(1.0); }',
+    depthFunc: GreaterDepth,
+    depthWrite: false,
+    blending: CustomBlending,
+    blendEquation: AddEquation,
+    blendSrc: ZeroFactor,
+    blendDst: OneFactor,
+    blendSrcAlpha: OneFactor,
+    blendDstAlpha: ZeroFactor
+  })
+  const fill = new Mesh(geometry, material)
+  fill.frustumCulled = false
+  fill.renderOrder = Number.MAX_SAFE_INTEGER
+  return fill
+}
+
+/**
  * @param {{ scene?: import('three').Scene | null, renderer?: import('three').WebGLRenderer | null }} ctx
  * @returns {{
  *   scene: import('three').Scene,
  *   renderer: import('three').WebGLRenderer,
  *   prevBackground: import('three').Color | import('three').Texture | null,
  *   prevClear: import('three').Color,
- *   prevAlpha: number
+ *   prevAlpha: number,
+ *   fill: import('three').Mesh
  * }}
  */
 export function beginTransparentCapture({ scene, renderer }) {
@@ -59,7 +103,9 @@ export function beginTransparentCapture({ scene, renderer }) {
   exportCaptureActive = true
   scene.background = null
   renderer.setClearColor(0x000000, 0)
-  return { scene, renderer, prevBackground, prevClear, prevAlpha }
+  const fill = createSolidFill()
+  scene.add(fill)
+  return { scene, renderer, prevBackground, prevClear, prevAlpha, fill }
 }
 
 /**
@@ -68,7 +114,10 @@ export function beginTransparentCapture({ scene, renderer }) {
 export function endTransparentCapture(handle) {
   exportCaptureActive = false
   if (!handle) return
-  const { scene, renderer, prevBackground, prevClear, prevAlpha } = handle
+  const { scene, renderer, prevBackground, prevClear, prevAlpha, fill } = handle
+  scene.remove(fill)
+  fill.geometry.dispose()
+  fill.material.dispose()
   scene.background = prevBackground
   renderer.setClearColor(prevClear, prevAlpha)
 }

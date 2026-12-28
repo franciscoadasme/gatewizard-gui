@@ -857,6 +857,8 @@ export function restoreHydrogensAfterBlend(out, frames, weights, parents, extra 
   const n = Math.floor(out.length / 3)
   if (n < 1) return out
   const indices = extra.indices?.length ? extra.indices : null
+  const blended = indices ? new Uint8Array(n) : null
+  if (indices && blended) for (let k = 0; k < indices.length; k++) blended[indices[k]] = 1
 
   /**
    * @param {number} h
@@ -865,16 +867,7 @@ export function restoreHydrogensAfterBlend(out, frames, weights, parents, extra 
     if (h < 0 || h >= n || h >= parents.length) return
     const p = parents[h]
     if (p < 0 || p >= n) return
-    if (indices) {
-      let hasP = false
-      for (let k = 0; k < indices.length; k++) {
-        if (indices[k] === p) {
-          hasP = true
-          break
-        }
-      }
-      if (!hasP) return
-    }
+    if (blended && !blended[p]) return
     let dx = 0
     let dy = 0
     let dz = 0

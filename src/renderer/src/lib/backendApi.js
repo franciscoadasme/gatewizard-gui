@@ -6,6 +6,8 @@ import {
   formatPullTransferText,
   isPullCancelledError
 } from './clusterPullProgress.js'
+import { perfStart, perfTime } from './viewer/perf.js'
+import { RawList, rawList } from './viewer/rawList.js'
 
 /** Must match `BACKEND_URL` in `src/main/index.js`. */
 export const BACKEND_BASE_URL = 'http://127.0.0.1:8765'
@@ -494,7 +496,7 @@ function normalizeStructurePayload(data) {
     if (data.atoms_format === 'columnar' || (data.atoms.x && Array.isArray(data.atoms.x))) {
       const cols = data.atoms
       const n = cols.x?.length ?? 0
-      const atoms = new Array(n)
+      const atoms = new RawList(n)
       for (let i = 0; i < n; i++) {
         atoms[i] = {
           x: cols.x[i],
@@ -543,6 +545,9 @@ function normalizeStructurePayload(data) {
       })
     }
   }
+  if (Array.isArray(data.atoms)) data.atoms = rawList(data.atoms)
+  if (Array.isArray(data.bonds)) data.bonds = rawList(data.bonds)
+  if (Array.isArray(data.residues)) data.residues = rawList(data.residues)
   return data
 }
 
@@ -557,8 +562,10 @@ function normalizeStructurePayload(data) {
  *   residues: Array<{ chain: string, resname: string, number: number, atom_indices: number[], ca_index?: number, sec?: string }> }>}
  */
 export async function getStructure(payload) {
+  const done = perfStart('load: request and parse')
   const data = await backendJson('/get-structure', payload)
-  return normalizeStructurePayload(data)
+  done()
+  return perfTime('load: expand atoms', () => normalizeStructurePayload(data))
 }
 
 /**

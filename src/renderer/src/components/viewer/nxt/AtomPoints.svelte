@@ -26,7 +26,7 @@
    *   depthTest?: boolean
    *   opacity?: number
    *   highlightIndices?: Set<number>
-   *   xyzEpoch?: number
+   *   xyzEpoch?: number | string
    *   trajSmooth?: number
    *   trajSmoothRestoreH?: boolean
    *   colorRevision?: string | number
@@ -93,19 +93,11 @@
     geometry.setAttribute('position', new BufferAttribute(positions, 3))
     geometry.setAttribute('color', new BufferAttribute(colors, 3))
 
-    const size = Math.max(0.5, (pointSize || 3) * (atomScale || 1))
-    const material = new PointsMaterial({
-      size,
-      sizeAttenuation: true,
-      vertexColors: true,
-      transparent: opacity < 1,
-      opacity,
-      depthTest,
-      depthWrite: opacity >= 1
-    })
+    // Size, opacity, and depth are set further down: they change every frame of
+    // a crossfade and must not rebuild the points.
+    const material = new PointsMaterial({ sizeAttenuation: true, vertexColors: true })
 
     const pts = new Points(geometry, material)
-    pts.renderOrder = renderOrder
     // Points are not culled, so the bounding sphere is never read.
     pts.frustumCulled = false
     pointsRef = pts
@@ -187,7 +179,7 @@
   })
 
   $effect(() => {
-    const pts = untrack(() => pointsRef)
+    const pts = pointsRef
     if (!pts) return
     const mat = /** @type {PointsMaterial} */ (pts.material)
     mat.size = Math.max(0.5, (pointSize || 3) * (atomScale || 1))

@@ -1,4 +1,5 @@
 import { BufferGeometry, Float32BufferAttribute, Uint32BufferAttribute, Vector3 } from 'three'
+import { vertexNormals } from './vertexNormals.js'
 
 // ── Dimensions (match gatewizard defaults: helix_w=2, sheet_w=2.5, coil_w=0.5) ──
 
@@ -310,15 +311,19 @@ function buildRibbonGeometry(pts, nms, widths, thicknesses, colors, csSides = CS
   geom.setAttribute('position', new Float32BufferAttribute(pos, 3))
   geom.setAttribute('color', new Float32BufferAttribute(col, 3))
   geom.setIndex(new Uint32BufferAttribute(idx, 1))
-  if (nrm) geom.setAttribute('normal', new Float32BufferAttribute(nrm, 3))
-  else geom.computeVertexNormals()
+  const { array } = geom.getAttribute('position')
+  geom.setAttribute(
+    'normal',
+    new Float32BufferAttribute(nrm ?? vertexNormals(/** @type {Float32Array} */ (array), idx), 3)
+  )
   return geom
 }
 
 // ── Public API ───────────────────────────────────────────────────────────
 
 /**
- * @typedef {{helixWidth?: number, sheetWidth?: number, coilWidth?: number, ssColors?: Record<string,string>|null, quality?: number}} CartoonOpts
+ * `residueCount` sets the level of detail when `residues` is only part of the list.
+ * @typedef {{helixWidth?: number, sheetWidth?: number, coilWidth?: number, ssColors?: Record<string,string>|null, quality?: number, residueCount?: number}} CartoonOpts
  */
 
 /**
@@ -345,7 +350,7 @@ function buildRibbonGeometry(pts, nms, widths, thicknesses, colors, csSides = CS
  */
 
 /**
- * @typedef {{ tubeRadius?: number, ssColors?: Record<string,string>|null, quality?: number }} TubeOpts
+ * @typedef {{ tubeRadius?: number, ssColors?: Record<string,string>|null, quality?: number, residueCount?: number }} TubeOpts
  */
 
 // ── Colour helpers ────────────────────────────────────────────────────────────
@@ -390,7 +395,7 @@ export function buildCartoonGeometries(atoms, residues, colorFn, opts = {}) {
 export function createCartoonSkin(atoms, residues, colorFn, opts = {}) {
   /** @type {Map<number, any>} Map from atom.index (global MDAnalysis id) → atom */
   const atomByIndex = new Map(atoms.map((a) => [a.index, a]))
-  const sampling = ribbonSamplingForResidues(opts.quality, residues?.length ?? 0)
+  const sampling = ribbonSamplingForResidues(opts.quality, opts.residueCount ?? residues?.length ?? 0)
   const tuned = {
     ...opts,
     smoothFactor: sampling.smoothFactor,
@@ -602,7 +607,7 @@ export function buildTubeGeometries(atoms, residues, colorFn, opts = {}) {
 export function createTubeSkin(atoms, residues, colorFn, opts = {}) {
   /** @type {Map<number, any>} Map from atom.index (global MDAnalysis id) → atom */
   const atomByIndex = new Map(atoms.map((a) => [a.index, a]))
-  const sampling = ribbonSamplingForResidues(opts.quality, residues?.length ?? 0)
+  const sampling = ribbonSamplingForResidues(opts.quality, opts.residueCount ?? residues?.length ?? 0)
   const tuned = {
     ...opts,
     smoothFactor: sampling.smoothFactor,
@@ -1269,11 +1274,11 @@ export function updateRibbonSkins(skins, xyz, atoms) {
     smoothCoordsAndNormalsPacked(skin.ca, skin.nrm, skin.nRes, skin.smP, skin.smN, skin.smoothFactor)
     const posAttr = skin.geometry.getAttribute('position')
     if (!posAttr || !(posAttr.array instanceof Float32Array)) continue
-    const nrmAttr = skin.fastNormals ? skin.geometry.getAttribute('normal') : null
-    const nrmArray = nrmAttr && nrmAttr.array instanceof Float32Array ? nrmAttr.array : null
+    const nrmAttr = skin.geometry.getAttribute('normal')
+    const nrmArray = /** @type {Float32Array} */ (nrmAttr.array)
     writeRibbonPositions(
       posAttr.array,
-      nrmArray,
+      skin.fastNormals ? nrmArray : null,
       skin.smP,
       skin.smN,
       skin.widths,
@@ -1281,10 +1286,12 @@ export function updateRibbonSkins(skins, xyz, atoms) {
       skin.nSm,
       skin.csSides
     )
-    posAttr.needsUpdate = true
-    if (nrmAttr) nrmAttr.needsUpdate = true
     // Face-averaged normals match the small-structure look. On a capsid they
     // dominate the build, so the coarse ribbon keeps the radial normals.
-    if (!skin.fastNormals) skin.geometry.computeVertexNormals()
+    if (!skin.fastNormals) {
+      vertexNormals(posAttr.array, /** @type {any} */ (skin.geometry.getIndex()).array, nrmArray)
+    }
+    posAttr.needsUpdate = true
+    nrmAttr.needsUpdate = true
   }
 }

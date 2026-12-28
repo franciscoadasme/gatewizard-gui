@@ -6,6 +6,7 @@
  */
 
 import { trySubsetBySelection } from './dynamicSelection.js'
+import { RawList, rawList } from './rawList.js'
 
 /**
  * @typedef {{ indices: number[], xyz: number[] }} CoordPatch
@@ -24,6 +25,17 @@ export function normalizeCoordPatch(raw) {
   const xyz = r.xyz.filter((n) => typeof n === 'number' && Number.isFinite(n))
   if (xyz.length !== indices.length * 3) return null
   return { indices: indices.map((i) => Math.trunc(i)), xyz: xyz.map(Number) }
+}
+
+/**
+ * Keep a patch readable at full speed inside `$state`.
+ * @template {CoordPatch | null | undefined} T
+ * @param {T} patch
+ * @returns {T}
+ */
+export function rawCoordPatch(patch) {
+  if (!patch) return patch
+  return { ...patch, indices: rawList(patch.indices), xyz: rawList(patch.xyz) }
 }
 
 /**
@@ -172,28 +184,6 @@ export function applyPatchToAtoms(atoms, patch) {
 }
 
 /**
- * Reset atom XYZ to a base snapshot, then apply an optional absolute patch.
- * Used when animation scrub/play asserts keyframe coordinates (discarding unsaved moves).
- * @template {{ index?: number, x: number, y: number, z: number }} T
- * @param {T[]} atoms
- * @param {Map<number, [number, number, number]> | null | undefined} base
- * @param {CoordPatch | null | undefined} patch
- * @returns {T[]}
- */
-export function atomsFromBaseAndPatch(atoms, base, patch) {
-  if (!atoms?.length) return atoms ?? []
-  const restored =
-    base?.size
-      ? atoms.map((a) => {
-          const idx = typeof a.index === 'number' ? a.index : -1
-          const b = idx >= 0 ? base.get(idx) : undefined
-          return b ? { ...a, x: b[0], y: b[1], z: b[2] } : a
-        })
-      : atoms
-  return applyPatchToAtoms(restored, patch)
-}
-
-/**
  * Mutate atom XYZ in place from a sparse patch (and matching view atom arrays).
  * @param {Array<{ index?: number, x: number, y: number, z: number }>} atoms
  * @param {CoordPatch} patch
@@ -212,7 +202,52 @@ export function applyPatchInPlace(atoms, patch) {
 }
 
 /**
+ * @typedef {{
+ *   a: unknown, base: unknown, indices: number[], start: Float64Array, end: Float64Array
+ * }} PatchPair
+ */
+
+/**
+ * Matched endpoints of the last blends, by the coordinates of either patch.
+ * Playback blends the same two keys for many frames.
+ * @type {WeakMap<object, PatchPair>}
+ */
+const patchPairs = new WeakMap()
+
+/**
+ * @param {CoordPatch | null | undefined} a
+ * @param {CoordPatch | null | undefined} b
+ * @param {Map<number, [number, number, number]> | null} base
+ * @returns {PatchPair | null}
+ */
+function patchPair(a, b, base) {
+  const from = a?.indices?.length ? a.xyz : null
+  const to = b?.indices?.length ? b.xyz : null
+  const owner = to ?? from
+  if (!owner) return null
+  const known = patchPairs.get(owner)
+  if (known && known.a === from && known.base === base) return known
+
+  const ma = coordPatchToMap(a)
+  const mb = coordPatchToMap(b)
+  const indices = [...new Set([...ma.keys(), ...mb.keys()])]
+  const start = new Float64Array(indices.length * 3)
+  const end = new Float64Array(indices.length * 3)
+  for (let i = 0; i < indices.length; i++) {
+    const pa = ma.get(indices[i])
+    const pb = mb.get(indices[i])
+    const rest = base?.get(indices[i])
+    start.set(pa ?? rest ?? pb ?? [], i * 3)
+    end.set(pb ?? rest ?? pa ?? [], i * 3)
+  }
+  const pair = { a: from, base, indices, start, end }
+  patchPairs.set(owner, pair)
+  return pair
+}
+
+/**
  * Lerp two sparse patches. Missing side uses `base` when provided, else holds.
+ * Every blend of the same two patches returns the same `indices` list.
  * @param {CoordPatch | null | undefined} a
  * @param {CoordPatch | null | undefined} b
  * @param {number} t
@@ -220,42 +255,13 @@ export function applyPatchInPlace(atoms, patch) {
  * @returns {CoordPatch | null}
  */
 export function lerpPatches(a, b, t, base = null) {
-  const ma = coordPatchToMap(a)
-  const mb = coordPatchToMap(b)
-  if (!ma.size && !mb.size) return null
+  const pair = patchPair(a, b, base)
+  if (!pair) return null
   const u = typeof t === 'number' && Number.isFinite(t) ? Math.min(1, Math.max(0, t)) : 0
-  /** @type {Set<number>} */
-  const ids = new Set([...ma.keys(), ...mb.keys()])
+  const { indices, start, end } = pair
   /** @type {number[]} */
-  const indices = []
-  /** @type {number[]} */
-  const xyz = []
-  for (const idx of ids) {
-    const pa = ma.get(idx)
-    const pb = mb.get(idx)
-    const baseP = base?.get(idx)
-    let x0
-    let y0
-    let z0
-    let x1
-    let y1
-    let z1
-    if (pa && pb) {
-      ;[x0, y0, z0] = pa
-      ;[x1, y1, z1] = pb
-    } else if (pa && !pb) {
-      ;[x0, y0, z0] = pa
-      ;[x1, y1, z1] = baseP ?? pa
-    } else if (!pa && pb) {
-      ;[x0, y0, z0] = baseP ?? pb
-      ;[x1, y1, z1] = pb
-    } else {
-      continue
-    }
-    indices.push(idx)
-    xyz.push(x0 + (x1 - x0) * u, y0 + (y1 - y0) * u, z0 + (z1 - z0) * u)
-  }
-  if (!indices.length) return null
+  const xyz = new Array(start.length)
+  for (let i = 0; i < start.length; i++) xyz[i] = start[i] + (end[i] - start[i]) * u
   return { indices, xyz }
 }
 
@@ -312,7 +318,7 @@ export function densePositionsToPreview(dense, atoms) {
 export function applyPreviewOverlayToAtoms(atoms, preview) {
   if (!preview || !atoms?.length) return atoms
   let any = false
-  const out = new Array(atoms.length)
+  const out = new RawList(atoms.length)
   for (let i = 0; i < atoms.length; i++) {
     const a = atoms[i]
     const pos = typeof a.index === 'number' ? preview[a.index] : undefined
@@ -346,37 +352,6 @@ export function applyPreviewOverlayToPackedXyz(xyz, preview) {
     copy[o + 2] = pos[2]
   }
   return copy ?? xyz
-}
-
-/**
- * Copy XYZ from a structure atom list onto matching view.atoms (same index).
- * Used after animation scrub so canvas redraw (viewDraw → view.atoms) shows motion.
- *
- * @template {{ structureId?: string | null, atoms?: Array<{ index?: number, x: number, y: number, z: number }>, _isSelHighlight?: boolean }} V
- * @param {V[]} views
- * @param {string | null | undefined} structureId
- * @param {Array<{ index?: number, x: number, y: number, z: number }>} newAtoms
- * @returns {{ views: V[], touched: boolean }}
- */
-export function syncViewAtomsFromStructure(views, structureId, newAtoms) {
-  if (!structureId || !newAtoms?.length || !views?.length) {
-    return { views: views ?? [], touched: false }
-  }
-  const byIndex = new Map(newAtoms.map((a) => [a.index, a]))
-  let touched = false
-  const next = views.map((v) => {
-    if (v._isSelHighlight) return v
-    if (v.structureId !== structureId) return v
-    touched = true
-    return {
-      ...v,
-      atoms: (v.atoms ?? []).map((a) => {
-        const src = byIndex.get(a.index)
-        return src ? { ...a, x: src.x, y: src.y, z: src.z } : a
-      })
-    }
-  })
-  return { views: touched ? next : views, touched }
 }
 
 /**
@@ -459,7 +434,7 @@ export function retargetViewsAfterStructureReload(views, structureId, raw) {
       }
       const idxSet = new Set(indices)
       const residueSource = loadedResidues || view.residues || []
-      copy.atoms = locked
+      copy.atoms = rawList(locked)
       copy.bonds = bonds.filter(
         (bond) =>
           Array.isArray(bond) &&

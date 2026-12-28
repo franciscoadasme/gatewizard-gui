@@ -648,3 +648,47 @@ test('style easing lerps constant colorScheme, bondColor, and material.color', a
   assert.equal(mid.bondColor, '#800080')
   assert.equal(mid.material.color, '#800080')
 })
+
+test('the trajectory runs through every frame between two structure keys', () => {
+  const project = {
+    cameraTrack: { keys: [{ id: 'c0', time_s: 0, camera: cam(1), cameraEasing: 'linear' }] },
+    structureTracks: {
+      s1: {
+        keys: [
+          { id: 'm0', time_s: 0, trajFrame: 0, motionEasing: 'linear' },
+          { id: 'm1', time_s: 4, trajFrame: 99, motionEasing: 'linear' },
+          { id: 'm2', time_s: 6, trajFrame: 49, motionEasing: 'linear' }
+        ]
+      }
+    },
+    viewKeyTracks: {}
+  }
+  const frameAt = (t) => interpolateChannelsAtTime(project, t, null, 's1').trajFrame
+  const shown = new Set()
+  for (let i = 0; i <= 120; i++) shown.add(Math.round(frameAt(i / 30)))
+  assert.equal(shown.size, 100)
+  assert.equal(frameAt(0), 0)
+  assert.equal(frameAt(2), 49.5)
+  assert.equal(frameAt(4), 99)
+  assert.equal(frameAt(5), 74, 'a later key can run it backwards')
+  assert.equal(frameAt(8), 49, 'the last key holds')
+})
+
+test('a structure key without a trajectory frame keeps the previous one', () => {
+  const project = {
+    cameraTrack: { keys: [{ id: 'c0', time_s: 0, camera: cam(1), cameraEasing: 'linear' }] },
+    structureTracks: {
+      s1: {
+        keys: [
+          { id: 'm0', time_s: 0, trajFrame: 10, motionEasing: 'linear' },
+          { id: 'm1', time_s: 1, motionEasing: 'linear' },
+          { id: 'm2', time_s: 2, trajFrame: 20, motionEasing: 'linear' }
+        ]
+      }
+    },
+    viewKeyTracks: {}
+  }
+  const frameAt = (t) => interpolateChannelsAtTime(project, t, null, 's1').trajFrame
+  assert.equal(frameAt(0.5), 10)
+  assert.equal(frameAt(1.5), 15)
+})

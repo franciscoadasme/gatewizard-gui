@@ -88,8 +88,8 @@ test('trySubsetBySelection filters protein and resid without a backend fetch', (
   const hit = trySubsetBySelection(atoms, [[0, 1], [1, 2]], [{ atom_indices: [0] }], 'protein and resid 1')
   assert.equal(hit.ok, true)
   if (hit.ok) {
-    assert.deepEqual(hit.atoms.map((a) => a.index), [0])
-    assert.deepEqual(hit.bonds, [])
+    assert.deepEqual([...hit.atoms.map((a) => a.index)], [0])
+    assert.deepEqual([...hit.bonds], [])
     assert.equal(hit.residues.length, 1)
   }
 })
@@ -118,7 +118,7 @@ test('filterByIndexSet drops bonds and residues', () => {
     new Set([0, 1])
   )
   assert.equal(out.atoms.length, 2)
-  assert.deepEqual(out.bonds, [[0, 1]])
+  assert.deepEqual([...out.bonds], [[0, 1]])
   assert.equal(out.residues.length, 1)
 })
 

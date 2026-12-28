@@ -7,7 +7,8 @@
  * (protein, lipid, water, ion, backbone, all, none, …).
  */
 
-import { readAtomXyz } from './trajectoryFrames.js'
+import { atomColumns, matchColumn } from './atomColumns.js'
+import { rawList } from './rawList.js'
 import { PEPTIDE_EXTRA_RESNAMES } from '../peptideResidues.js'
 
 const BACKBONE_NAMES = new Set([
@@ -62,11 +63,24 @@ const PROTEIN_RESNAMES = new Set(
     'ASH',
     'GLH',
     'LYN',
+    // Remaining names behind MDAnalysis's `protein` keyword and the backend's peptide list.
+    ...(
+      'ALAD ARGN ARN ASF ASN1 ASPH CALA CARG CASF CASN CASP CCYS CCYX CGLN CGLU CGLY CHID CHIE ' +
+      'CHIP CILE CLEU CLYS CME CMET CPHE CPRO CSER CTHR CTRP CTYR CVAL CYS1 CYS2 CYSH DAB GLUH ' +
+      'HIS1 HIS2 HISA HISB HISD HISE HISH HYP LYSH MED MSE NALA NARG NASN NASP NCYS NCYX NGLN ' +
+      'NGLU NGLY NHID NHIE NHIP NILE NLEU NLYS NMET NPHE NPRO NSER NTHR NTRP NTYR NVAL ORN PGLU ' +
+      'PYL QLN SEC SEP T2P TYM COO'
+    ).split(' '),
     ...PEPTIDE_EXTRA_RESNAMES
   ].map((n) => n.toUpperCase())
 )
 
 const WATER_RESNAMES = new Set([
+  'H2O',
+  'HHO',
+  'OH2',
+  'OHH',
+  'TIP2',
   'HOH',
   'WAT',
   'SOL',
@@ -111,10 +125,35 @@ const ION_RESNAMES = new Set([
   'CS',
   'F',
   'BR',
-  'I'
+  'I',
+  'BA',
+  'BAR',
+  'CAL',
+  'CD',
+  'CES',
+  'CU',
+  'CU1',
+  'FE',
+  'HG',
+  'LIT',
+  'MN',
+  'NH4',
+  'NI',
+  'RUB',
+  'SR'
 ])
 
+/** Whole-lipid residue names, as in the backend's `LIPID_NAMES`. */
+export const WHOLE_LIPID_RESNAMES = new Set(
+  (
+    'DPPC DMPC DLPC DOPC POPC DSPC PLPC PLPE PLPA DOPE POPE PIPE DLPE DPPE DOPS POPS POPG DOPG ' +
+    'POPA DOPA POPI PIPC PSPC PGPC PGPE LPC LPE LPG CDL2 CARD CLP1 CHL1 CHOL CLOL ERG SAPI SM ' +
+    'BSM SPM CHLM'
+  ).split(' ')
+)
+
 const LIPID_RESNAMES = new Set([
+  ...WHOLE_LIPID_RESNAMES,
   'POPC',
   'POPE',
   'POPS',
@@ -375,80 +414,86 @@ function isKeyword(t) {
   return /^(and|or|not|byres|prop|abs|same|residue|as)$/i.test(t)
 }
 
+/** @param {string[]} ids */
+function upperSet(ids) {
+  return new Set(ids.map((n) => String(n).toUpperCase()))
+}
+
+/**
+ * @param {ArrayLike<number>} values
+ * @param {Array<[number, number]>} ranges
+ * @returns {(i: number) => boolean}
+ */
+function inRanges(values, ranges) {
+  return (i) => {
+    const v = values[i]
+    for (const [lo, hi] of ranges) if (v >= lo && v <= hi) return true
+    return false
+  }
+}
+
 /**
  * @param {object} ast
- * @param {Array<{ index?: number, x: number, y: number, z: number, name?: string, element?: string, res_name?: string, res_id?: number, chain_id?: string }>} atoms
+ * @param {import('./atomColumns.js').AtomColumns} columns
  * @param {Float32Array | null | undefined} xyz
  * @returns {(i: number) => boolean}
  */
-function compile(ast, atoms, xyz) {
+function compile(ast, columns, xyz) {
   switch (ast.type) {
     case 'and': {
-      const a = compile(ast.left, atoms, xyz)
-      const b = compile(ast.right, atoms, xyz)
+      const a = compile(ast.left, columns, xyz)
+      const b = compile(ast.right, columns, xyz)
       return (i) => a(i) && b(i)
     }
     case 'or': {
-      const a = compile(ast.left, atoms, xyz)
-      const b = compile(ast.right, atoms, xyz)
+      const a = compile(ast.left, columns, xyz)
+      const b = compile(ast.right, columns, xyz)
       return (i) => a(i) || b(i)
     }
     case 'not': {
-      const inner = compile(ast.inner, atoms, xyz)
+      const inner = compile(ast.inner, columns, xyz)
       return (i) => !inner(i)
     }
     case 'byres': {
-      const inner = compile(ast.inner, atoms, xyz)
-      const keys = new Set()
-      for (let i = 0; i < atoms.length; i++) {
-        if (inner(i)) keys.add(residueKey(atoms[i]))
-      }
-      return (i) => keys.has(residueKey(atoms[i]))
+      const inner = compile(ast.inner, columns, xyz)
+      const { codes, count } = columns.residue
+      const hit = new Uint8Array(count)
+      for (let i = 0; i < codes.length; i++) if (inner(i)) hit[codes[i]] = 1
+      return (i) => hit[codes[i]] === 1
     }
     case 'prop': {
       const axis = ast.axis
+      const offset = axis === 'x' ? 0 : axis === 'y' ? 1 : 2
+      const { atoms, index } = columns
       return (i) => {
-        const atom = atoms[i]
-        const p = readAtomXyz(atom, xyz)
-        let v = axis === 'x' ? p.x : axis === 'y' ? p.y : p.z
+        const o = index[i] * 3
+        let v = xyz && o >= 0 && o + 2 < xyz.length ? xyz[o + offset] : atoms[i][axis]
         if (ast.abs) v = Math.abs(v)
         return compare(v, ast.op, ast.value)
       }
     }
     case 'resname': {
-      const ids = new Set(ast.ids.map((n) => String(n).toUpperCase()))
-      return (i) => ids.has(String(atoms[i].res_name || '').toUpperCase())
+      const ids = upperSet(ast.ids)
+      return matchColumn(columns.resName, (v) => ids.has(v))
     }
     case 'name': {
-      const ids = new Set(ast.ids.map((n) => String(n).toUpperCase()))
-      return (i) => ids.has(String(atoms[i].name || '').toUpperCase())
+      const ids = upperSet(ast.ids)
+      return matchColumn(columns.name, (v) => ids.has(v))
     }
     case 'element': {
-      const ids = new Set(ast.ids.map((n) => String(n).toUpperCase()))
-      return (i) => ids.has(String(atoms[i].element || '').toUpperCase())
+      const ids = upperSet(ast.ids)
+      return matchColumn(columns.element, (v) => ids.has(v))
     }
     case 'chain': {
       const ids = new Set(ast.ids.map((n) => String(n)))
-      return (i) => ids.has(String(atoms[i].chain_id ?? ''))
+      return matchColumn(columns.chain, (v) => ids.has(v))
     }
-    case 'resid': {
-      const ranges = ast.ranges
-      return (i) => {
-        const r = Number(atoms[i].res_id)
-        if (!Number.isFinite(r)) return false
-        return ranges.some(([lo, hi]) => r >= lo && r <= hi)
-      }
-    }
-    case 'index': {
-      const ranges = ast.ranges
-      return (i) => {
-        const idx = Number(atoms[i].index)
-        if (!Number.isFinite(idx)) return false
-        return ranges.some(([lo, hi]) => idx >= lo && idx <= hi)
-      }
-    }
+    case 'resid':
+      return inRanges(columns.resId, ast.ranges)
+    case 'index':
+      return inRanges(columns.index, ast.ranges)
     case 'keyword':
-      return compileKeyword(ast.name, atoms)
+      return compileKeyword(ast.name, columns)
     case 'all':
       return () => true
     default: {
@@ -459,7 +504,13 @@ function compile(ast, atoms, xyz) {
   }
 }
 
-function compileKeyword(name, atoms) {
+/**
+ * @param {string} name
+ * @param {import('./atomColumns.js').AtomColumns} columns
+ * @returns {(i: number) => boolean}
+ */
+function compileKeyword(name, columns) {
+  const isProtein = (rn) => PROTEIN_RESNAMES.has(rn)
   switch (name) {
     case 'all':
       return () => true
@@ -467,34 +518,35 @@ function compileKeyword(name, atoms) {
       return () => false
     case 'protein':
     case 'peptide':
-      return (i) => PROTEIN_RESNAMES.has(String(atoms[i].res_name || '').toUpperCase())
+      return matchColumn(columns.resName, isProtein)
     case 'nucleic':
-      return (i) => NUCLEIC_RESNAMES.has(String(atoms[i].res_name || '').toUpperCase())
+      return matchColumn(columns.resName, (rn) => NUCLEIC_RESNAMES.has(rn))
     case 'water':
-      return (i) => WATER_RESNAMES.has(String(atoms[i].res_name || '').toUpperCase())
+      return matchColumn(columns.resName, (rn) => WATER_RESNAMES.has(rn))
     case 'ion':
-      return (i) => ION_RESNAMES.has(String(atoms[i].res_name || '').toUpperCase())
+      return matchColumn(columns.resName, isIonResname)
     case 'lipid':
-      return (i) => LIPID_RESNAMES.has(String(atoms[i].res_name || '').toUpperCase())
-    case 'backbone':
-      return (i) =>
-        PROTEIN_RESNAMES.has(String(atoms[i].res_name || '').toUpperCase()) &&
-        isBackboneName(atoms[i].name)
-    case 'sidechain':
-      return (i) =>
-        PROTEIN_RESNAMES.has(String(atoms[i].res_name || '').toUpperCase()) &&
-        !isBackboneName(atoms[i].name)
+      return matchColumn(columns.resName, (rn) => LIPID_RESNAMES.has(rn))
+    case 'backbone': {
+      const protein = matchColumn(columns.resName, isProtein)
+      const backbone = matchColumn(columns.name, isBackboneName)
+      return (i) => protein(i) && backbone(i)
+    }
+    case 'sidechain': {
+      const protein = matchColumn(columns.resName, isProtein)
+      const backbone = matchColumn(columns.name, isBackboneName)
+      return (i) => protein(i) && !backbone(i)
+    }
     case 'ligand':
-      return (i) => {
-        const rn = String(atoms[i].res_name || '').toUpperCase()
-        return (
+      return matchColumn(
+        columns.resName,
+        (rn) =>
           !PROTEIN_RESNAMES.has(rn) &&
           !WATER_RESNAMES.has(rn) &&
-          !ION_RESNAMES.has(rn) &&
+          !isIonResname(rn) &&
           !LIPID_RESNAMES.has(rn) &&
           !NUCLEIC_RESNAMES.has(rn)
-        )
-      }
+      )
     default:
       return () => false
   }
@@ -530,10 +582,21 @@ export function evaluateSelectionIndices(atoms, selection, xyz = null) {
   if (!atoms?.length) return new Set()
   const result = trySubsetBySelection(atoms, [], [], selection, xyz)
   if (!result.ok) return null
-  return new Set(
-    result.atoms.map((a) => a.index).filter((idx) => typeof idx === 'number')
-  )
+  /** @type {Set<number>} */
+  const indices = new Set()
+  for (const atom of result.atoms) {
+    if (typeof atom.index === 'number') indices.add(atom.index)
+  }
+  return indices
 }
+
+/**
+ * Recent results per atom list. Every representation asks for its selection
+ * several times (panel, canvas, saved views), always with the same lists.
+ * @type {WeakMap<object, Array<{ query: string, bonds: unknown, residues: unknown, subset: { atoms: object[], bonds: unknown[], residues: object[] } }>>}
+ */
+const recentSubsets = new WeakMap()
+const MAX_RECENT_SUBSETS = 24
 
 /**
  * Filter an already-loaded structure by an MDAnalysis-like string.
@@ -570,16 +633,26 @@ export function trySubsetBySelection(atoms, bonds, residues, selection, xyz = nu
     }
   }
   try {
-    const ast = parseDynamicSelection(query)
-    const pred = compile(ast, atoms, xyz)
-    /** @type {Set<number>} */
-    const indexSet = new Set()
-    for (let i = 0; i < atoms.length; i++) {
-      if (!pred(i)) continue
-      const idx = atoms[i].index
-      if (typeof idx === 'number') indexSet.add(idx)
+    // Coordinates move, so only selections that ignore them can be reused.
+    const reusable = !selectionUsesCoordinates(query)
+    const recent = reusable ? (recentSubsets.get(atoms) ?? []) : []
+    const known = recent.find(
+      (r) => r.query === query && r.bonds === bonds && r.residues === residues
+    )
+    if (known) return { ok: true, ...known.subset }
+
+    const columns = atomColumns(atoms)
+    const pred = compile(parseDynamicSelection(query), columns, xyz)
+    const { index } = columns
+    const mask = new Uint8Array(maskLength(index))
+    for (let i = 0; i < atoms.length; i++) if (index[i] >= 0 && pred(i)) mask[index[i]] = 1
+    const subset = filterByMask(atoms, bonds, residues, mask)
+    if (reusable) {
+      recent.push({ query, bonds, residues, subset })
+      if (recent.length > MAX_RECENT_SUBSETS) recent.shift()
+      recentSubsets.set(atoms, recent)
     }
-    return { ok: true, ...filterByIndexSet(atoms, bonds, residues, indexSet) }
+    return { ok: true, ...subset }
   } catch (err) {
     const msg = String(err && err.message ? err.message : err)
     if (/Unsupported selection token/i.test(msg)) {
@@ -618,15 +691,47 @@ export function selectionLooksIncomplete(selection) {
  * @param {Set<number>} indexSet
  */
 export function filterByIndexSet(atoms, bonds, residues, indexSet) {
-  const nextAtoms = (atoms || []).filter(
-    (a) => typeof a.index === 'number' && indexSet.has(a.index)
-  )
-  const nextBonds = (bonds || []).filter((b) => {
-    if (!Array.isArray(b) || b.length < 2) return false
-    return indexSet.has(Number(b[0])) && indexSet.has(Number(b[1]))
-  })
-  const nextResidues = (residues || []).filter((r) =>
-    (r.atom_indices || []).some((idx) => indexSet.has(idx))
-  )
-  return { atoms: nextAtoms, bonds: nextBonds, residues: nextResidues }
+  let max = -1
+  for (const idx of indexSet) if (idx > max) max = idx
+  const mask = new Uint8Array(max + 1)
+  for (const idx of indexSet) if (idx >= 0) mask[idx] = 1
+  return filterByMask(atoms, bonds, residues, mask)
+}
+
+/** @param {Int32Array} index */
+function maskLength(index) {
+  let max = -1
+  for (let i = 0; i < index.length; i++) if (index[i] > max) max = index[i]
+  return max + 1
+}
+
+/**
+ * @param {object[] | null | undefined} atoms
+ * @param {unknown[] | null | undefined} bonds
+ * @param {Array<{ atom_indices?: number[] }> | null | undefined} residues
+ * @param {Uint8Array} mask 1 for every kept `atom.index`
+ */
+export function filterByMask(atoms, bonds, residues, mask) {
+  // Plain loops: `filter` on a list class is several times slower.
+  const nextAtoms = []
+  for (let i = 0; i < (atoms?.length ?? 0); i++) {
+    const atom = /** @type {{ index: number }} */ (atoms[i])
+    if (mask[atom.index] === 1) nextAtoms.push(atom)
+  }
+  const nextBonds = []
+  for (let i = 0; i < (bonds?.length ?? 0); i++) {
+    const bond = bonds[i]
+    if (!Array.isArray(bond) || bond.length < 2) continue
+    if (mask[Number(bond[0])] === 1 && mask[Number(bond[1])] === 1) nextBonds.push(bond)
+  }
+  const nextResidues = []
+  for (let i = 0; i < (residues?.length ?? 0); i++) {
+    const residue = residues[i]
+    if (residue.atom_indices?.some((idx) => mask[idx] === 1)) nextResidues.push(residue)
+  }
+  return {
+    atoms: rawList(nextAtoms),
+    bonds: rawList(nextBonds),
+    residues: rawList(nextResidues)
+  }
 }

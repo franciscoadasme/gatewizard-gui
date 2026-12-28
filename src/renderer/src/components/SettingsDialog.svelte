@@ -663,6 +663,23 @@
             </section>
           {:else if section === 'visualize'}
             <section class="space-y-5">
+              <label class="flex cursor-pointer items-start gap-3">
+                <input
+                  type="checkbox"
+                  class="mt-0.5"
+                  checked={appSettings.exactShapes}
+                  onchange={(e) => updateAppSettings({ exactShapes: e.currentTarget.checked })}
+                />
+                <span>
+                  <span class="font-medium text-neutral-800 dark:text-neutral-200"
+                    >Fast atoms and sticks</span
+                  >
+                  <span class="mt-0.5 block text-neutral-500 dark:text-neutral-400">
+                    Draws spheres and sticks perfectly round at any zoom, and much faster for large
+                    systems. Turn it off if they look wrong on this computer's graphics card.
+                  </span>
+                </span>
+              </label>
               <div>
                 <h3 class="text-sm font-semibold text-neutral-800 dark:text-neutral-200">
                   Trajectory memory

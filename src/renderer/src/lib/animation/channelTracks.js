@@ -12,8 +12,9 @@ import {
   interpolateScene,
   interpolateView
 } from './interpolate.js'
-import { lerpPatches, normalizeCoordPatch } from '../viewer/workingCoords.js'
+import { lerpPatches, normalizeCoordPatch, rawCoordPatch } from '../viewer/workingCoords.js'
 import { overlaysApproximatelyEqual, viewsApproximatelyEqual } from './keyframeEasing.js'
+import { interpolateTrajFrame } from './trajFrame.js'
 
 /**
  * @typedef {{
@@ -183,7 +184,7 @@ export function normalizeStructureTracks(raw) {
 function normalizeStructureChannelKey(raw, index) {
   const k = /** @type {Record<string, unknown>} */ (raw ?? {})
   const motionEasing = normalizeEasingKind(k.motionEasing)
-  const coordPatch = normalizeCoordPatch(k.coordPatch)
+  const coordPatch = rawCoordPatch(normalizeCoordPatch(k.coordPatch))
   return {
     id: typeof k.id === 'string' ? k.id : crypto.randomUUID(),
     time_s: typeof k.time_s === 'number' ? k.time_s : index,
@@ -472,7 +473,7 @@ export function migrateKeyframesToChannelTracks(keyframes, primaryId = null) {
       structureKeys[sid].push({
         id: crypto.randomUUID(),
         time_s: kf.time_s,
-        ...(patches[sid] ? { coordPatch: patches[sid] } : {}),
+        ...(patches[sid] ? { coordPatch: rawCoordPatch(patches[sid]) } : {}),
         ...(typeof kf.trajFrame === 'number' ? { trajFrame: kf.trajFrame } : {}),
         motionEasing: me?.easing ?? kf.motionEasing,
         motionEasingBezier: me?.easingBezier ?? kf.motionEasingBezier
@@ -555,7 +556,8 @@ function lerpNum(a, b, t) {
  * Sample independent channels at playhead time.
  * @param {import('./schema.js').AnimationProject} project
  * @param {number} time_s
- * @param {Map<number, [number, number, number]> | null} [baseCoords]
+ * @param {Map<number, [number, number, number]> | null | ((structureId: string) => Map<number, [number, number, number]> | null)} [baseCoords]
+ *   Base positions of the primary structure, or a lookup for every structure.
  * @param {string | null} [primaryStructureId]
  */
 export function interpolateChannelsAtTime(
@@ -644,15 +646,13 @@ export function interpolateChannelsAtTime(
     const seg = findChannelSegment(sortedKeys, time_s)
     if (!seg) continue
     const t = easedT(seg.rawT, seg.to.motionEasing, seg.to.motionEasingBezier)
-    const patch = lerpPatches(seg.from.coordPatch ?? null, seg.to.coordPatch ?? null, t, baseCoords)
+    const base = typeof baseCoords === 'function' ? baseCoords(sid) : baseCoords
+    const patch = lerpPatches(seg.from.coordPatch ?? null, seg.to.coordPatch ?? null, t, base)
     if (patch) {
       coordPatches[sid] = patch
       if (sid === primaryStructureId) primaryPatch = patch
     }
-    const tf =
-      t < 0.5
-        ? seg.from.trajFrame
-        : seg.to.trajFrame ?? seg.from.trajFrame
+    const tf = interpolateTrajFrame(seg.from, seg.to, t, sortedKeys)
     if (typeof tf === 'number' && (sid === primaryStructureId || trajFrame == null)) {
       trajFrame = tf
     }
