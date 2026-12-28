@@ -1375,33 +1375,6 @@
     <button
       type="button"
       class={transportBtnClass}
-      onclick={deletePlayheadKeyframe}
-      disabled={exporting || (!playheadKeyframe && selectedKeyIds.length < 1)}
-      title={selectedKeyIds.length > 1
-        ? `Delete ${selectedKeyIds.length} selected keyframes`
-        : playheadKeyframe
-          ? 'Delete keyframe at playhead'
-          : 'Move the playhead onto a keyframe to delete it'}
-      aria-label="Delete keyframe at playhead"
-    >
-      <svg
-        viewBox="0 0 16 16"
-        class="size-3.5"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.5"
-        aria-hidden="true"
-      >
-        <path
-          d="M3 4h10M6 4V3h4v1M5 4l.5 9h5L11 4"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        />
-      </svg>
-    </button>
-    <button
-      type="button"
-      class={transportBtnClass}
       onclick={onCaptureKeyframe}
       disabled={playing || exporting || !onCaptureKeyframe}
       title="Capture"
@@ -1444,32 +1417,57 @@
       {/if}
     </button>
 
-    {#if onClose || onClearKeyframes}
-      <div class="ml-auto flex shrink-0 items-center gap-1">
-        {#if onClearKeyframes}
-          <Button
-            variant="outline"
-            size="sm"
-            onclick={confirmClearKeyframes}
-            disabled={exporting || !channelKeyCount}
-            title="Remove all channel keys; duration and FPS stay"
-          >
-            Clear
-          </Button>
-        {/if}
-        {#if onClose}
-          <Button
-            variant="outline"
-            size="sm"
-            onclick={onClose}
-            disabled={exporting}
-            title="Close timeline (Esc)"
-          >
-            Close
-          </Button>
-        {/if}
-      </div>
-    {/if}
+    <div class="ml-auto flex shrink-0 items-center gap-1">
+      <button
+        type="button"
+        class={transportBtnClass}
+        onclick={deletePlayheadKeyframe}
+        disabled={exporting || (!playheadKeyframe && selectedKeyIds.length < 1)}
+        title={selectedKeyIds.length > 1
+          ? `Delete ${selectedKeyIds.length} selected keyframes`
+          : playheadKeyframe
+            ? 'Delete keyframe at playhead'
+            : 'Move the playhead onto a keyframe to delete it'}
+        aria-label="Delete keyframe at playhead"
+      >
+        <svg
+          viewBox="0 0 16 16"
+          class="size-3.5"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          aria-hidden="true"
+        >
+          <path
+            d="M3 4h10M6 4V3h4v1M5 4l.5 9h5L11 4"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+      </button>
+      {#if onClearKeyframes}
+        <Button
+          variant="outline"
+          size="sm"
+          onclick={confirmClearKeyframes}
+          disabled={exporting || !channelKeyCount}
+          title="Remove all channel keys; duration and FPS stay"
+        >
+          Clear
+        </Button>
+      {/if}
+      {#if onClose}
+        <Button
+          variant="outline"
+          size="sm"
+          onclick={onClose}
+          disabled={exporting}
+          title="Close timeline (Esc)"
+        >
+          Close
+        </Button>
+      {/if}
+    </div>
   </div>
 
   <div class="flex items-start gap-x-2 px-3 pb-1 text-[11px] text-neutral-500">

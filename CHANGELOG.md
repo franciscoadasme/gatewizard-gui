@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Builder lipid list:** an **Amber lipids only** checkbox hides PACKMOL-Memgen Lipid_ext lipids and shows the lipids whose parameters ship with the Amber lipid force field.
 - **Sequence viewer:** each chain is one horizontal row with a residue-number ruler, and hovering a letter shows the residue name and number, such as **Asp265**.
 - **Loading large systems:** structures and trajectories with many atoms open faster, mostly because assigning secondary structure no longer goes through lipids and water.
+- **Animation toolbar:** the button that deletes a keyframe is now on the right, next to **Clear**, away from the button that saves one.
 
 ### Fixed
 
