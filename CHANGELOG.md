@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **MemPro settings descriptions:** hovering any MemPro option (main and advanced settings) in the Visualize tab now shows a short description, so flags like **Dual membrane**, **Peripheral protein**, **Use weights**, and **Flip orientation** are self-explanatory.
 - **Builder lipid list:** an **Amber lipids only** checkbox hides PACKMOL-Memgen Lipid_ext lipids and shows the lipids whose parameters ship with the Amber lipid force field.
 - **Sequence viewer:** each chain is one horizontal row with a residue-number ruler, and hovering a letter shows the residue name and number, such as **Asp265**.
+- **Loading large systems:** structures and trajectories with many atoms open faster, mostly because assigning secondary structure no longer goes through lipids and water.
 
 ### Fixed
 

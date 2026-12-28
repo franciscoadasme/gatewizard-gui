@@ -53,6 +53,7 @@ from mmcif_pdb import (
     write_universe_pdb,
 )
 from access_log import attach_poll_access_filter
+from ss_trace import trace_atoms, write_trace_pdb
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
@@ -61,7 +62,11 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 
 class SelectiveGZipMiddleware:
-    """GZip JSON payloads, but never buffer NDJSON/stream endpoints (breaks live progress)."""
+    """GZip JSON payloads, but never buffer NDJSON/stream endpoints (breaks live progress).
+
+    Coordinates and structures are left as they are: the app reads them on the same
+    computer, where compressing takes far longer than sending.
+    """
 
     def __init__(
         self,
@@ -74,6 +79,8 @@ class SelectiveGZipMiddleware:
             "/trajectory/xyz",
             "/trajectory/align",
             "/trajectory/cache/data",
+            "/trajectory/frame",
+            "/get-structure",
         ),
     ) -> None:
         self.app = app
@@ -812,8 +819,8 @@ def get_atoms_columnar(atoms: mda.AtomGroup | mda.Universe) -> dict[str, list]:
     except (mda.exceptions.NoDataError, AttributeError):
         segids = [""] * n
     try:
-        chain_ids_attr = [str(getattr(a, "chainID", "") or "") for a in atoms]
-    except Exception:
+        chain_ids_attr = [str(c or "") for c in atoms.chainIDs]
+    except (mda.exceptions.NoDataError, AttributeError):
         chain_ids_attr = [""] * n
     chains = [
         resolve_pdb_chain_id(segids[i], chain_ids_attr[i]) for i in range(n)
@@ -839,48 +846,33 @@ def get_atoms_columnar(atoms: mda.AtomGroup | mda.Universe) -> dict[str, list]:
 
 
 def _residue_ca_index(res) -> int | None:
-    """Index of the unique backbone CA, or None.
+    """Index of the unique backbone CA, or None."""
+    return _unique_ca_index(res.atoms.names, res.atoms.indices)
+
+
+def _unique_ca_index(names, indices) -> int | None:
+    """Index of the only atom named CA, or None.
 
     Uses the names array instead of ``select_atoms("name CA")``. MDAnalysis's
     selection parser is a process-wide singleton; a session restore fires many
     ``/get-structure`` calls at once and the parser's token stream can be
     overwritten mid-parse (``Unknown selection token: 'None'``).
     """
-    try:
-        atoms = res.atoms
-    except Exception:
-        return None
-    if len(atoms) == 0:
-        return None
-    try:
-        names = atoms.names
-        indices = atoms.indices
-    except Exception:
-        return None
-    found: list[int] = []
-    for idx, name in zip(indices, names):
-        if str(name).strip() == "CA":
-            found.append(int(idx))
-            if len(found) > 1:
-                return None
-    return found[0] if found else None
+    found = [int(idx) for idx, name in zip(indices, names) if str(name).strip() == "CA"]
+    return found[0] if len(found) == 1 else None
 
 
 _COPY_CHAIN = re.compile(r"^([A-Za-z]+?)(\d+)$")
 
 
 def _chain_names(u: mda.Universe) -> list[str]:
-    names: list[str] = []
-    seen: set[str] = set()
-    for residue in u.residues:
-        try:
-            chain = str(residue.atoms[0].chainID or "").strip()
-        except (AttributeError, IndexError):
-            chain = ""
-        if chain and chain not in seen:
-            seen.add(chain)
-            names.append(chain)
-    return names
+    try:
+        chains = u.atoms.chainIDs
+    except (mda.exceptions.NoDataError, AttributeError):
+        return []
+    names = dict.fromkeys(str(chain or "").strip() for chain in chains)
+    names.pop("", None)
+    return list(names)
 
 
 def _subunit_key(chain_name: str) -> tuple[str, int]:
@@ -947,6 +939,7 @@ def get_residues(
     residue_sec_table: dict[tuple[str, int, str | None], str] = {}
     resid_unique: dict[int, str] = {}
     resid_ambiguous: set[int] = set()
+    coil_without_ca = False
     chain_names = _chain_names(u) if needs_secondary_structure else []
     copied_chains = any(len(name) > 1 for name in chain_names)
     if needs_secondary_structure and copied_chains:
@@ -957,17 +950,23 @@ def get_residues(
             logger.warning("Secondary structure assignment failed: %s", exc)
     elif needs_secondary_structure:
         pdb_for_ss = ss_assignment_source_path(source_path)
+        # Past the viewer cap, PSIQUE (and a failed run that then falls
+        # through) dominates. The CA-angle heuristic is enough for cartoons.
+        ss_method = "heuristic" if len(u.atoms) >= _HEURISTIC_SS_ATOM_COUNT else "auto"
+        coil_without_ca = ss_method == "heuristic"
         cleanup = False
-        if not pdb_for_ss:
+        if not pdb_for_ss or ss_method == "heuristic":
+            source_pdb = pdb_for_ss
             tmp = tempfile.NamedTemporaryFile("w", suffix=".pdb", delete=False)
-            u.atoms.write(tmp.name)
             tmp.close()
             pdb_for_ss = tmp.name
             cleanup = True
         try:
-            # Past the viewer cap, PSIQUE (and a failed run that then falls
-            # through) dominates. The CA-angle heuristic is enough for cartoons.
-            ss_method = "heuristic" if len(u.atoms) >= _HEURISTIC_SS_ATOM_COUNT else "auto"
+            if cleanup and source_pdb:
+                write_trace_pdb(source_pdb, pdb_for_ss)
+            elif cleanup:
+                written = trace_atoms(u) if ss_method == "heuristic" else u.atoms
+                written.write(pdb_for_ss, bonds=None)
             ss_map = assign_secondary_structure_map(pdb_for_ss, method=ss_method)
             resid_unique: dict[int, str] = {}
             resid_ambiguous: set[int] = set()
@@ -989,31 +988,41 @@ def get_residues(
                 except OSError:
                     pass
 
+    atoms = u.atoms
+    names = atoms.names
+    try:
+        chain_ids = atoms.chainIDs
+    except (mda.exceptions.NoDataError, AttributeError):
+        chain_ids = None
+
     residues = []
-    for res in u.residues:
-        try:
-            try:
-                chain_id_attr = str(res.atoms[0].chainID or "")
-            except (AttributeError, IndexError):
-                chain_id_attr = ""
-            chain = resolve_pdb_chain_id(str(res.segid), chain_id_attr)
-            rid = int(res.resid)
-            sec = residue_sec_table.get((chain, rid, None))
-            if sec is None and rid not in resid_ambiguous:
-                sec = resid_unique.get(rid)
-            residues.append(
-                dict(
-                    chain=chain,
-                    resname=str(res.resname).strip(),
-                    number=int(res.resid),
-                    atom_indices=sorted(int(i) for i in res.atoms.indices.tolist()),
-                    sec=sec,
-                    ca_index=_residue_ca_index(res),
-                )
-            )
-        except Exception as exc:
-            logger.warning("Skipping residue in get_residues: %s", exc)
+    for resid, resname, segid, indices in zip(
+        u.residues.resids.tolist(),
+        u.residues.resnames,
+        u.residues.segids,
+        u.residues.indices,
+    ):
+        if len(indices) == 0:
             continue
+        chain_id_attr = str(chain_ids[indices[0]] or "") if chain_ids is not None else ""
+        chain = resolve_pdb_chain_id(str(segid), chain_id_attr)
+        rid = int(resid)
+        ca_index = _unique_ca_index(names[indices], indices)
+        sec = residue_sec_table.get((chain, rid, None))
+        if sec is None and rid not in resid_ambiguous:
+            sec = resid_unique.get(rid)
+        if coil_without_ca and residue_sec_table and ca_index is None:
+            sec = "C"
+        residues.append(
+            dict(
+                chain=chain,
+                resname=str(resname).strip(),
+                number=rid,
+                atom_indices=sorted(indices.tolist()),
+                sec=sec,
+                ca_index=ca_index,
+            )
+        )
     return residues
 
 
@@ -1317,6 +1326,31 @@ def sanitize_value(obj):
     return obj
 
 
+def _json_builtin(obj):
+    """Convert the numpy values that ``json`` does not know."""
+    if isinstance(obj, np.integer):
+        return int(obj)
+    if isinstance(obj, np.floating):
+        return float(obj)
+    if isinstance(obj, np.bool_):
+        return bool(obj)
+    if isinstance(obj, np.ndarray):
+        return obj.tolist()
+    raise TypeError(f"{type(obj).__name__} is not JSON serializable")
+
+
+def large_json_response(data: dict) -> Response:
+    """JSON for payloads with a value per atom.
+
+    Returning the dict would make FastAPI visit every value again in Python, which
+    takes longer than reading the structure.
+    """
+    text = json.dumps(
+        data, ensure_ascii=False, allow_nan=False, separators=(",", ":"), default=_json_builtin
+    )
+    return Response(content=text.encode("utf-8"), media_type="application/json")
+
+
 # Renderer may load from Vite (e.g. http://localhost:5173) while the API is on
 # 127.0.0.1:8765 — browsers require CORS for that cross-origin fetch.
 app.add_middleware(
@@ -1325,13 +1359,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-# Compress large structure payloads (columnar atoms + bonds) over localhost.
-# Skip cluster NDJSON streams — GZip buffers small chunks and freezes live %.
-app.add_middleware(
-    SelectiveGZipMiddleware,
-    minimum_size=1000,
-    exclude_path_suffixes=("/pull-job-stream", "/submit-job-stream"),
-)
+app.add_middleware(SelectiveGZipMiddleware, minimum_size=1000)
 
 from cluster_routes import router as cluster_router  # noqa: E402
 
@@ -6253,6 +6281,10 @@ def _select_universe_atoms(u: mda.Universe, selection: str | None):
 
 
 @app.post("/get-structure")
+def get_structure_json(payload: StructureRequest) -> Response:
+    return large_json_response(get_structure(payload))
+
+
 def get_structure(payload: StructureRequest) -> dict:
     if len(payload.path) == 4 and payload.path.isalnum():  # PDB ID
         pdbid = payload.path.upper()
@@ -6388,7 +6420,7 @@ def get_structure(payload: StructureRequest) -> dict:
             logger.warning("get-structure residue list failed: %s", exc)
             data["residues"] = []
 
-    return sanitize_value(data)
+    return data
 
 
 class TrajectoryInfoRequest(BaseModel):
@@ -6538,13 +6570,13 @@ def trajectory_align(payload: TrajectoryAlignRequest) -> Response:
 
 
 @app.post("/trajectory/frame")
-def trajectory_frame(payload: TrajectoryFrameRequest) -> dict:
+def trajectory_frame(payload: TrajectoryFrameRequest) -> Response:
     try:
         session = open_traj_session(
             payload.topology_path, payload.trajectory_paths, payload.file_strides
         )
         if not payload.full:
-            return sanitize_value(frame_xyz_packed(session, payload.frame, payload.count))
+            return large_json_response(frame_xyz_packed(session, payload.frame, payload.count))
 
         seek_logical_frame(session, payload.frame)
         u = session.universe
@@ -6580,7 +6612,7 @@ def trajectory_frame(payload: TrajectoryFrameRequest) -> dict:
                 )
             except Exception:
                 data["residues"] = []
-        return sanitize_value(data)
+        return large_json_response(data)
     except FileNotFoundError as ex:
         raise HTTPException(status_code=404, detail=str(ex)) from ex
     except ValueError as ex:
