@@ -58,6 +58,7 @@
   import { getStructure } from '../lib/backendApi'
   import { structureFetchPath } from '../lib/visualizeStructures.js'
   import { onDestroy, tick, untrack } from 'svelte'
+  import ChevronDown from './icons/ChevronDown.svelte'
   import Button from './ui/Button.svelte'
   import ColorInput from './ui/ColorInput.svelte'
   import Focus from './icons/Focus.svelte'
@@ -762,6 +763,53 @@ Coordinate clip (use Update each frame on a trajectory):
     void setRepresentationType(next)
   }
 
+  /** Menu that picks a representation directly, placed next to its badge. */
+  let reprMenuPos = $state(/** @type {{ x: number, y: number } | null} */ (null))
+  /** @type {HTMLDivElement | null} */
+  let reprMenuEl = $state(null)
+  /** @type {HTMLButtonElement | null} */
+  let reprMenuTriggerEl = $state(null)
+
+  async function openReprMenu() {
+    if (!reprMenuTriggerEl) return
+    const trigger = reprMenuTriggerEl.getBoundingClientRect()
+    reprMenuPos = { x: trigger.left, y: trigger.bottom + 2 }
+    await tick()
+    if (!reprMenuEl) return
+    const pad = 8
+    const { width, height } = reprMenuEl.getBoundingClientRect()
+    const below = trigger.bottom + 2
+    const fits = below + height <= window.innerHeight - pad
+    reprMenuPos = {
+      x: Math.max(pad, trigger.right - width),
+      y: fits ? below : Math.max(pad, trigger.top - height - 2)
+    }
+    const items = [...reprMenuEl.querySelectorAll('button')]
+    items.find((item) => item.ariaChecked === 'true')?.focus()
+  }
+
+  function closeReprMenu() {
+    reprMenuPos = null
+    reprMenuTriggerEl?.focus()
+  }
+
+  /** @param {KeyboardEvent} e */
+  function onReprMenuKeydown(e) {
+    // Keep the keys here: Esc also closes the animation timeline.
+    e.stopPropagation()
+    if (e.key === 'Escape' || e.key === 'Tab') {
+      e.preventDefault()
+      closeReprMenu()
+      return
+    }
+    const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
+    if (!step || !reprMenuEl) return
+    e.preventDefault()
+    const items = [...reprMenuEl.querySelectorAll('button')]
+    const at = items.findIndex((item) => item === document.activeElement)
+    items[(at + step + items.length) % items.length]?.focus()
+  }
+
   function currentSelectionLabel() {
     if (namedSelection === 'other' && view.selection) return view.selection
     if (namedSelection && namedSelection !== 'other') return namedSelection
@@ -1102,16 +1150,33 @@ Coordinate clip (use Update each frame on a trajectory):
         </div>
       {/if}
 
-      <!-- Repr badge — click to cycle -->
-      <button
-        type="button"
-        class="shrink-0 rounded bg-neutral-200 px-1.5 py-0.5 text-[10px] text-neutral-800 transition-colors hover:bg-neutral-300 dark:bg-neutral-800 dark:text-neutral-100 dark:hover:bg-neutral-700"
-        onclick={cycleRepr}
-        disabled={reprApplying}
-        title="Click to cycle representation"
+      <!-- Repr badge: click to cycle, or pick from the menu -->
+      <div
+        class="flex shrink-0 items-stretch overflow-hidden rounded bg-neutral-200 text-[10px] text-neutral-800 dark:bg-neutral-800 dark:text-neutral-100"
       >
-        {REPR_LABELS[view.representation.type]}
-      </button>
+        <button
+          type="button"
+          class="py-0.5 pr-1 pl-1.5 transition-colors hover:bg-neutral-300 dark:hover:bg-neutral-700"
+          onclick={cycleRepr}
+          disabled={reprApplying}
+          title="Click to cycle representation"
+        >
+          {REPR_LABELS[view.representation.type]}
+        </button>
+        <button
+          bind:this={reprMenuTriggerEl}
+          type="button"
+          class="flex items-center border-l border-neutral-300 px-0.5 transition-colors hover:bg-neutral-300 dark:border-neutral-700 dark:hover:bg-neutral-700"
+          onclick={openReprMenu}
+          disabled={reprApplying}
+          title="Choose representation"
+          aria-label="Choose representation"
+          aria-haspopup="menu"
+          aria-expanded={reprMenuPos !== null}
+        >
+          <ChevronDown className="size-3" />
+        </button>
+      </div>
 
       <!-- Color swatch — click to toggle quick picker -->
       <button
@@ -1215,6 +1280,40 @@ Coordinate clip (use Update each frame on a trajectory):
       </div>
     {/if}
   </div>
+
+  {#if reprMenuPos}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="fixed inset-0 z-50" onpointerdown={closeReprMenu}>
+      <div
+        bind:this={reprMenuEl}
+        class="absolute min-w-28 rounded-md border border-neutral-200 bg-white py-1 text-xs shadow-lg dark:border-neutral-700 dark:bg-neutral-900"
+        style="left:{reprMenuPos.x}px;top:{reprMenuPos.y}px"
+        role="menu"
+        aria-label="Representation"
+        tabindex="-1"
+        onpointerdown={(e) => e.stopPropagation()}
+        onkeydown={onReprMenuKeydown}
+      >
+        {#each REPR_TYPES as type (type)}
+          {@const current = type === view.representation.type}
+          <button
+            type="button"
+            role="menuitemradio"
+            aria-checked={current}
+            class="flex w-full items-center gap-2 px-3 py-1.5 text-left outline-none hover:bg-neutral-100 focus-visible:bg-neutral-100 dark:hover:bg-neutral-800 dark:focus-visible:bg-neutral-800 {current
+              ? 'font-semibold text-yellow-600 dark:text-yellow-500'
+              : 'text-neutral-800 dark:text-neutral-100'}"
+            onclick={() => {
+              closeReprMenu()
+              void setRepresentationType(type)
+            }}
+          >
+            {REPR_LABELS[type]}
+          </button>
+        {/each}
+      </div>
+    </div>
+  {/if}
 
   {#if rowCtxMenu}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
