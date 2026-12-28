@@ -17,6 +17,8 @@ asarUnpack:
 extraResources:
   - from: backend
     to: backend
+  - from: THIRD_PARTY_NOTICES
+    to: THIRD_PARTY_NOTICES
 win:
   executableName: gatewizard-gui-win
   icon: build/icon.ico

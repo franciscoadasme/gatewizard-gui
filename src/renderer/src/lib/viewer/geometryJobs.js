@@ -211,7 +211,7 @@ function buildSurface(job) {
   return buildSurfaceMesh(seeds, job.options)
 }
 
-/** @typedef {ReturnType<typeof packRibbons> | ReturnType<typeof packSurface>} GeometryJob */
+/** @typedef {ReturnType<typeof packRibbons> | ReturnType<typeof packSurface> | { kind: 'skin', spheres: Float64Array, shrink: number }} GeometryJob */
 
 /** @param {GeometryJob} job */
 export function buildGeometry(job) {

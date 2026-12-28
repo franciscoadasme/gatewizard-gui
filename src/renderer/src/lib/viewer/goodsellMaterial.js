@@ -31,12 +31,14 @@ export function createGoodsellSurfaceMaterial(vertexColors = true) {
   })
 }
 
-/** Instanced-sphere / ball-and-stick silhouette outlines (BackSide hull). */
+/**
+ * Larger atom and bond shapes drawn from the far side. The colored shape covers
+ * the middle, and the rim stays visible where one atom overlaps another.
+ */
 export function createInstancedOutlineMaterial(hex) {
   return new MeshBasicMaterial({
     color: hex,
-    side: BackSide,
-    depthWrite: false
+    side: BackSide
   })
 }
 

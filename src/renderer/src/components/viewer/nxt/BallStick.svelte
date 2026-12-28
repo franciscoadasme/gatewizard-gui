@@ -2,7 +2,6 @@
   import { T, useTask, useThrelte } from '@threlte/core'
   import {
     Color,
-    MeshBasicMaterial,
     MeshStandardMaterial,
     MeshToonMaterial,
     Quaternion,
@@ -11,7 +10,10 @@
   import { untrack } from 'svelte'
   import { appSettings } from '../../../lib/appSettings.svelte.js'
   import { defaultColorScheme } from '../../../lib/colorSchemes.js'
-  import { getToonGradientMap } from '../../../lib/viewer/goodsellMaterial.js'
+  import {
+    createInstancedOutlineMaterial,
+    getToonGradientMap
+  } from '../../../lib/viewer/goodsellMaterial.js'
   import { applyGlowMaterial } from '../../../lib/viewer/glowMaterial.js'
   import {
     createSpheres,
@@ -271,7 +273,7 @@
           })
         : null
     const sphereOutline = showOutlines
-      ? createSpheres(new MeshBasicMaterial({ color: outlineColor }), count, {
+      ? createSpheres(createInstancedOutlineMaterial(outlineColor), count, {
           exact,
           segments,
           colors: false
@@ -279,7 +281,7 @@
       : null
     const bondOutline =
       showOutlines && bondsMesh
-        ? createSticks(new MeshBasicMaterial({ color: outlineColor }), stickCount, {
+        ? createSticks(createInstancedOutlineMaterial(outlineColor), stickCount, {
             exact,
             radius: radius + outlineWidth,
             sides,
@@ -357,9 +359,7 @@
   })
 
   $effect(() => {
-    setOpacity([sphereMeshRef, bondMeshRef], opacity)
-    // Outlines stay behind the atoms they belong to.
-    setOpacity([sphereOutlineMeshRef, bondOutlineMeshRef], opacity, { depthWrite: false })
+    setOpacity([sphereMeshRef, bondMeshRef, sphereOutlineMeshRef, bondOutlineMeshRef], opacity)
     invalidate()
   })
 </script>

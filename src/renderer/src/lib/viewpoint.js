@@ -14,6 +14,7 @@ import { normalizeFadeSettings } from './animation/fade.js'
 import { normalizeStructuresMeta } from './visualizeStructures.js'
 import { normalizeVisibilityGroups } from './visualizeGroups.js'
 import { normalizeClip } from './viewer/viewClip.js'
+import { normalizeSkinShrink, normalizeSkinSource } from './viewer/skinSettings.js'
 
 export const VIEWPOINT_FORMAT = 'gatewizard-viewpoint'
 /** v4: trajectory metadata + per-view trajSmooth. */
@@ -204,6 +205,8 @@ function normalizeView(raw) {
         ? Math.max(0, Math.min(1, v.surfaceInflate))
         : 0.25,
     surfaceSource: v.surfaceSource === 'backbone' ? 'backbone' : 'atoms',
+    skinShrink: normalizeSkinShrink(v.skinShrink),
+    skinSource: normalizeSkinSource(v.skinSource),
     surfaceSubdivision: Math.max(
       0,
       Math.min(8, Number(v.surfaceSubdivision ?? 0) || 0)

@@ -1,5 +1,6 @@
 out
 dist
+src/renderer/src/lib/viewer/geogram
 pnpm-lock.yaml
 LICENSE.md
 tsconfig.json

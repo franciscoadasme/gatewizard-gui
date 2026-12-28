@@ -16,6 +16,7 @@
   import {
     constantScheme,
     cpkScheme,
+    cpkResidueScheme,
     defaultColorScheme,
     chainScheme,
     goodsellChainScheme,
@@ -31,9 +32,18 @@
     resolveGlowingMaterial,
     GLOWING_MATERIAL_DEFAULTS,
     GLOWING_UI_SLIDERS,
-    GOODSELL_CHAIN_PALETTE_HEX
+    GOODSELL_CHAIN_PALETTE_HEX,
+    STYLE_PALETTES,
+    isStylePalette,
+    stylePaletteScheme
   } from '../lib/colorSchemes.js'
-  import { countGlowPool, selectGlowLightAtoms, clampGlowMaxLights, GLOW_LIGHTS_HARD_MAX } from '../lib/viewer/glowLights.js'
+  import { MATERIAL_EFFECTS, isMaterialEffect } from '../lib/materialEffects.js'
+  import {
+    countGlowPool,
+    selectGlowLightAtoms,
+    clampGlowMaxLights,
+    GLOW_LIGHTS_HARD_MAX
+  } from '../lib/viewer/glowLights.js'
   import { fadeSummary } from '../lib/animation/fade.js'
   import { SPLIT_VIEW_MODES } from '../lib/viewer/splitView.js'
   import {
@@ -48,13 +58,15 @@
     structureFetchSelection
   } from '../lib/viewer/viewSelection.js'
   import { selectionLooksIncomplete, trySubsetBySelection } from '../lib/viewer/dynamicSelection.js'
-  import {
-    fitClipRangeFromAtoms,
-    normalizeClip
-  } from '../lib/viewer/viewClip.js'
+  import { fitClipRangeFromAtoms, normalizeClip } from '../lib/viewer/viewClip.js'
   import { mainViewerCamera } from './viewer/CameraRig.svelte'
   import { GLOW_LIGHTS_PERF_WARN } from '../lib/viewer/viewerDiagnostics.js'
-  import { afterNextPaint, beginViewerBusy, endViewerBusy, viewerBusy } from '../lib/viewer/viewerBusy.svelte.js'
+  import {
+    afterNextPaint,
+    beginViewerBusy,
+    endViewerBusy,
+    viewerBusy
+  } from '../lib/viewer/viewerBusy.svelte.js'
   import { getStructure } from '../lib/backendApi'
   import { structureFetchPath } from '../lib/visualizeStructures.js'
   import { onDestroy, tick, untrack } from 'svelte'
@@ -71,9 +83,17 @@
 
   const NAMED_SELECTIONS = [...NAMED_SELECTION_KEYWORDS, 'other']
   /** All heavy atoms + H bonded to O/N/S (hides non-polar hydrogens). Needs bonds. */
-  const POLAR_SELECTION =
-    '(not element H) or (element H and bonded element O N S)'
-  const REPR_TYPES = ['points', 'ball-stick', 'licorice', 'cartoon', 'tube', 'vdw', 'surface']
+  const POLAR_SELECTION = '(not element H) or (element H and bonded element O N S)'
+  const REPR_TYPES = [
+    'points',
+    'ball-stick',
+    'licorice',
+    'cartoon',
+    'tube',
+    'vdw',
+    'surface',
+    'skin'
+  ]
   const REPR_LABELS = {
     points: 'Points',
     'ball-stick': 'Ball & Stick',
@@ -81,7 +101,8 @@
     cartoon: 'Cartoon',
     tube: 'Tube',
     vdw: 'vdW',
-    surface: 'Surface'
+    surface: 'Surface',
+    skin: 'Skin'
   }
 
   const MDA_HELP = `Basic:
@@ -118,7 +139,7 @@ Coordinate clip (use Update each frame on a trajectory):
 
   /** @typedef {{ x: number, y: number, z: number, element: string, name: string, index?: number, res_name?: string, chain_id?: string }} Atom */
   /** @typedef {{ chain: string, resname: string, number: number, atom_indices: number[], ca_index?: number, sec?: string }} Residue */
-  /** @typedef {{ type: 'cartoon' | 'ball-stick' | 'licorice' | 'vdw' | 'tube' | 'points' | 'surface' }} Representation */
+  /** @typedef {{ type: 'cartoon' | 'ball-stick' | 'licorice' | 'vdw' | 'tube' | 'points' | 'surface' | 'skin' }} Representation */
   /** @typedef {{ name: string, color?: string, resolver: (atom: Atom) => import('three').Color }} ColorScheme */
   /**
    * @typedef {{
@@ -139,6 +160,8 @@ Coordinate clip (use Update each frame on a trajectory):
    *   surfaceInflate?: number,
    *   surfaceSource?: 'atoms' | 'backbone',
    *   surfaceSubdivision?: number,
+   *   skinShrink?: number,
+   *   skinSource?: 'atoms' | 'backbone',
    *   trajSmooth?: number,
    *   trajSmoothRestoreH?: boolean,
    *   selectionEachFrame?: boolean,
@@ -509,12 +532,16 @@ Coordinate clip (use Update each frame on a trajectory):
     } else if (name === 'cpk-carbon') {
       colorScheme.color = color
       colorScheme.resolver = cpkScheme({ carbonColor: color })
+    } else if (name === 'cpk-resid') {
+      colorScheme.resolver = cpkResidueScheme()
     } else if (name === 'chain') {
       colorScheme.resolver = chainScheme()
     } else if (name === 'goodsell') {
       colorScheme.resolver = goodsellChainScheme()
     } else if (name === 'residue_nature') {
       colorScheme.resolver = residueNatureScheme()
+    } else if (isStylePalette(name)) {
+      colorScheme.resolver = stylePaletteScheme(name)
     } else if (name === 'ss') {
       const residues = view.residues
       const ssColors = view.ssColors
@@ -625,12 +652,17 @@ Coordinate clip (use Update each frame on a trajectory):
     const hasSec =
       Array.isArray(view.residues) && view.residues.some((r) => r && String(r.sec || '').trim())
     const needsResidueFetch =
-      needsSSCheck && (!(view.residues?.length) || !hasSec) && !view._residueFetchDone
+      needsSSCheck && (!view.residues?.length || !hasSec) && !view._residueFetchDone
     if (local === 'applied' && !bondsMissing && !needsResidueFetch) return
     const needsResidues = needsResidueFetch
     // Atoms for "all" are already on the view after a split/append. Cartoon and tube
     // still need the residue list (Cα + secondary structure), which that load skips.
-    if ((fetchSel === 'all' || !fetchSel) && view.atoms?.length && !needsResidues && !bondsMissing) {
+    if (
+      (fetchSel === 'all' || !fetchSel) &&
+      view.atoms?.length &&
+      !needsResidues &&
+      !bondsMissing
+    ) {
       loadingStructure = false
       return
     }
@@ -653,8 +685,7 @@ Coordinate clip (use Update each frame on a trajectory):
     const wantsBonds = representationNeedsBonds(view.representation.type)
     // If we already have (or can filter) enough bonds *with orders*, skip densify.
     // Otherwise force needs_bonds so Maestro sidecars can annotate doubles/triples.
-    const canReuseBonds =
-      wantsBonds && tryApplySourceBonds() && bondsHaveMultiOrder(view.bonds)
+    const canReuseBonds = wantsBonds && tryApplySourceBonds() && bondsHaveMultiOrder(view.bonds)
     const fetchGen = ++structureFetchGen
     loadingStructure = true
     getStructure({
@@ -700,8 +731,7 @@ Coordinate clip (use Update each frame on a trajectory):
       (view.representation.type === 'cartoon' ||
         view.representation.type === 'tube' ||
         (view.representation.type === 'surface' && view.surfaceSource === 'backbone')) &&
-      (!(view.residues?.length) ||
-        !view.residues.some((r) => r && String(r.sec || '').trim())) &&
+      (!view.residues?.length || !view.residues.some((r) => r && String(r.sec || '').trim())) &&
       !view._residueFetchDone
     if (view._prefetched && !needsBondsNow && !needsBondOrders && !needsResidues) return
     if (needsBondsNow || needsBondOrders || needsResidues) view._prefetched = false
@@ -867,7 +897,8 @@ Coordinate clip (use Update each frame on a trajectory):
   }
 
   function wrapGearPolar() {
-    const base = gearSelectionDraft.trim() || String(view.selection || view.baseSelection || 'all').trim()
+    const base =
+      gearSelectionDraft.trim() || String(view.selection || view.baseSelection || 'all').trim()
     gearSelectionDraft =
       !base || base === 'all' ? POLAR_SELECTION : `(${base}) and (${POLAR_SELECTION})`
     commitGearSelection()
@@ -885,23 +916,13 @@ Coordinate clip (use Update each frame on a trajectory):
 
   function enableClipAndFit() {
     const base = clipOrDefault()
-    const range = fitClipRangeFromAtoms(
-      view.atoms ?? [],
-      base,
-      mainViewerCamera.current,
-      2
-    )
+    const range = fitClipRangeFromAtoms(view.atoms ?? [], base, mainViewerCamera.current, 2)
     patchClip({ enabled: true, near: range.near, far: range.far })
   }
 
   function fitClipToView() {
     const base = clipOrDefault()
-    const range = fitClipRangeFromAtoms(
-      view.atoms ?? [],
-      base,
-      mainViewerCamera.current,
-      2
-    )
+    const range = fitClipRangeFromAtoms(view.atoms ?? [], base, mainViewerCamera.current, 2)
     patchClip({ near: range.near, far: range.far, enabled: true })
   }
 
@@ -975,6 +996,12 @@ Coordinate clip (use Update each frame on a trajectory):
     }
     if (colorSchemeName === 'residue_nature') {
       return ['#e6c832', '#dc3c3c', '#4664dc', '#f09632']
+    }
+    if (isStylePalette(colorSchemeName)) {
+      return STYLE_PALETTES[colorSchemeName].slice(0, 4)
+    }
+    if (colorSchemeName === 'cpk-resid') {
+      return ['#ff0d0d', '#304ff7', '#ffe600', '#00e000']
     }
     if (colorSchemeName === 'ss') {
       const c = view.ssColors ?? SS_COLORS_DEFAULT
@@ -1050,7 +1077,7 @@ Coordinate clip (use Update each frame on a trajectory):
     class="relative gap-2 border-b border-neutral-200 p-2 select-none dark:border-neutral-800 {view.visible
       ? 'bg-neutral-50 text-neutral-900 dark:bg-neutral-900 dark:text-white'
       : 'text-neutral-500 dark:text-neutral-400'} {selected
-      ? 'ring-1 ring-inset ring-yellow-500/70 bg-yellow-500/5'
+      ? 'bg-yellow-500/5 ring-1 ring-yellow-500/70 ring-inset'
       : ''}"
     role="option"
     aria-selected={selected}
@@ -1080,7 +1107,10 @@ Coordinate clip (use Update each frame on a trajectory):
   >
     <div class="flex items-center gap-2">
       <!-- Visibility toggle + load indicator (kept left so it is not hidden by the color swatch) -->
-      <div class="flex w-7 shrink-0 items-center gap-1" title={loadingStructure ? 'Loading structure / bonds…' : undefined}>
+      <div
+        class="flex w-7 shrink-0 items-center gap-1"
+        title={loadingStructure ? 'Loading structure / bonds…' : undefined}
+      >
         <div class="relative size-3 shrink-0">
           <input
             type="checkbox"
@@ -1102,7 +1132,10 @@ Coordinate clip (use Update each frame on a trajectory):
             aria-hidden="true"
           ></div>
         </div>
-        <div class="flex size-3 shrink-0 items-center justify-center" aria-hidden={!loadingStructure}>
+        <div
+          class="flex size-3 shrink-0 items-center justify-center"
+          aria-hidden={!loadingStructure}
+        >
           {#if loadingStructure}
             <Spinner className="size-3 text-amber-500 dark:text-amber-400" />
           {/if}
@@ -1186,7 +1219,7 @@ Coordinate clip (use Update each frame on a trajectory):
         title="Click to change color scheme"
       >
         {#if swatchColors()}
-          {#each swatchColors() as hex (hex)}
+          {#each [...new Set(swatchColors())] as hex (hex)}
             <div class="w-2" style="background-color: {hex};"></div>
           {/each}
         {:else}
@@ -1225,7 +1258,7 @@ Coordinate clip (use Update each frame on a trajectory):
     {#if colorPickerOpen}
       <div class="mt-2 flex flex-col gap-2">
         <div class="flex flex-wrap gap-1">
-          {#each [{ v: 'cpk', l: 'CPK' }, { v: 'chain', l: 'Chain' }, { v: 'goodsell', l: 'Pastel' }, { v: 'residue_nature', l: 'Residue' }, { v: 'ss', l: 'SS' }, { v: 'cpk-carbon', l: 'CPK+C' }, { v: 'constant', l: 'Uniform' }] as opt (opt.v)}
+          {#each [{ v: 'cpk', l: 'CPK' }, { v: 'chain', l: 'Chain' }, { v: 'goodsell', l: 'Pastel' }, { v: 'residue_nature', l: 'Residue' }, { v: 'ss', l: 'SS' }, { v: 'cpk-carbon', l: 'CPK+C' }, { v: 'cpk-resid', l: 'CPK+R' }, { v: 'constant', l: 'Uniform' }] as opt (opt.v)}
             <button
               type="button"
               class="rounded px-2 py-0.5 text-[10px] transition-colors {colorSchemeName === opt.v
@@ -1372,7 +1405,10 @@ Coordinate clip (use Update each frame on a trajectory):
               Hide
             </button>
           {/if}
-          <div class="my-1 border-t border-neutral-200 dark:border-neutral-700" role="separator"></div>
+          <div
+            class="my-1 border-t border-neutral-200 dark:border-neutral-700"
+            role="separator"
+          ></div>
         {/if}
         <button
           type="button"
@@ -1415,7 +1451,7 @@ Coordinate clip (use Update each frame on a trajectory):
             role="menuitem"
             aria-haspopup="menu"
             aria-expanded={rowCtxSplitOpen}
-            class="flex w-full items-center justify-between px-3 py-1.5 text-left text-neutral-800 hover:bg-neutral-100 group-hover/split:bg-neutral-100 dark:text-neutral-100 dark:hover:bg-neutral-800 dark:group-hover/split:bg-neutral-800"
+            class="flex w-full items-center justify-between px-3 py-1.5 text-left text-neutral-800 group-hover/split:bg-neutral-100 hover:bg-neutral-100 dark:text-neutral-100 dark:group-hover/split:bg-neutral-800 dark:hover:bg-neutral-800"
             onclick={() => {
               rowCtxSplitOpen = !rowCtxSplitOpen
               if (rowCtxSplitOpen) layoutSplitSubmenu()
@@ -1507,7 +1543,7 @@ Coordinate clip (use Update each frame on a trajectory):
             <p class="font-medium text-neutral-800 dark:text-neutral-300">Selection</p>
             <span class="text-neutral-500">{view.atoms?.length ?? 0} atoms</span>
           </div>
-          {#if hasTrajectory && !(view.atoms?.length) && (namedSelection === 'all' || !String(view.selection || view.baseSelection || '').trim())}
+          {#if hasTrajectory && !view.atoms?.length && (namedSelection === 'all' || !String(view.selection || view.baseSelection || '').trim())}
             <p class="text-[10px] leading-snug text-neutral-500 dark:text-neutral-400">
               Type a subset (for example <span class="font-mono">protein and resid 1</span>).
               Showing every atom of a solvated trajectory can crash the viewer.
@@ -1542,14 +1578,14 @@ Coordinate clip (use Update each frame on a trajectory):
                 type="button"
                 class="shrink-0 rounded border border-neutral-300 px-1.5 py-0.5 text-[10px] text-neutral-600 transition-colors hover:border-yellow-500/60 hover:text-yellow-600 dark:border-neutral-600 dark:text-neutral-400 dark:hover:border-yellow-500/50 dark:hover:text-yellow-400"
                 title="Apply selection"
-                onclick={commitGearSelection}
-              >Apply</button>
+                onclick={commitGearSelection}>Apply</button
+              >
               <button
                 type="button"
                 class="shrink-0 rounded border border-neutral-300 px-1.5 py-0.5 text-[10px] text-neutral-600 transition-colors hover:border-yellow-500/60 hover:text-yellow-600 dark:border-neutral-600 dark:text-neutral-400 dark:hover:border-yellow-500/50 dark:hover:text-yellow-400"
                 title="Keep heavy atoms + polar H only (hide non-polar hydrogens)"
-                onclick={wrapGearPolar}
-              >∩ polar</button>
+                onclick={wrapGearPolar}>∩ polar</button
+              >
               <button
                 type="button"
                 class="shrink-0 rounded border border-neutral-300 px-2 py-0.5 text-neutral-600 transition-colors hover:border-neutral-400 hover:text-neutral-900 dark:border-neutral-600 dark:text-neutral-400 dark:hover:border-neutral-400 dark:hover:text-white"
@@ -1562,7 +1598,9 @@ Coordinate clip (use Update each frame on a trajectory):
             </p>
           {/if}
           {#if hasTrajectory}
-            <label class="flex items-start gap-2 pt-0.5 text-[11px] text-neutral-600 dark:text-neutral-400">
+            <label
+              class="flex items-start gap-2 pt-0.5 text-[11px] text-neutral-600 dark:text-neutral-400"
+            >
               <input
                 type="checkbox"
                 class="mt-0.5"
@@ -1573,7 +1611,9 @@ Coordinate clip (use Update each frame on a trajectory):
                 }}
               />
               <span>
-                <span class="font-medium text-neutral-700 dark:text-neutral-300">Update each frame</span>
+                <span class="font-medium text-neutral-700 dark:text-neutral-300"
+                  >Update each frame</span
+                >
                 — re-apply this selection as the trajectory plays (needed for
                 <span class="font-mono">byres</span> /
                 <span class="font-mono">prop y &lt; 0</span> clips).
@@ -1581,7 +1621,9 @@ Coordinate clip (use Update each frame on a trajectory):
             </label>
           {/if}
           <div class="space-y-1">
-            <p class="text-neutral-600 dark:text-neutral-400">Split into multiple representations</p>
+            <p class="text-neutral-600 dark:text-neutral-400">
+              Split into multiple representations
+            </p>
             <div class="grid grid-cols-2 gap-1">
               {#each SPLIT_VIEW_MODES as mode (mode.id)}
                 <button
@@ -1620,6 +1662,7 @@ Coordinate clip (use Update each frame on a trajectory):
             <option value="tube">Tube</option>
             <option value="vdw">vdW</option>
             <option value="surface">Surface</option>
+            <option value="skin">Skin</option>
           </Select>
         </section>
 
@@ -1691,7 +1734,9 @@ Coordinate clip (use Update each frame on a trajectory):
               0 snaps to the current frame. Higher levels blend neighboring frames for this
               representation only.
             </p>
-            <label class="flex items-start gap-2 pt-0.5 text-[11px] text-neutral-600 dark:text-neutral-400">
+            <label
+              class="flex items-start gap-2 pt-0.5 text-[11px] text-neutral-600 dark:text-neutral-400"
+            >
               <input
                 type="checkbox"
                 class="mt-0.5"
@@ -1702,7 +1747,9 @@ Coordinate clip (use Update each frame on a trajectory):
                 }}
               />
               <span>
-                <span class="font-medium text-neutral-700 dark:text-neutral-300">Restore hydrogens</span>
+                <span class="font-medium text-neutral-700 dark:text-neutral-300"
+                  >Restore hydrogens</span
+                >
                 — off keeps a VMD-style XYZ average (hydrogens collapse into the chain).
               </span>
             </label>
@@ -1729,8 +1776,8 @@ Coordinate clip (use Update each frame on a trajectory):
             </Select>
             <p class="text-[10px] leading-snug text-neutral-500 dark:text-neutral-400">
               Atoms = van der Waals skin. Backbone = Cα path with helix/sheet/coil radii (needs
-              protein residues). Play keeps this mesh on the last built frame; pause or export
-              an image to rebuild it at the current coordinates.
+              protein residues). Play keeps this mesh on the last built frame; pause or export an
+              image to rebuild it at the current coordinates.
             </p>
           </section>
           <section class="space-y-2">
@@ -1779,6 +1826,52 @@ Coordinate clip (use Update each frame on a trajectory):
           </section>
         {/if}
 
+        <!-- Molecular skin options -->
+        {#if view.representation.type === 'skin'}
+          <section class="space-y-2">
+            <p class="font-medium text-neutral-800 dark:text-neutral-300">Skin source</p>
+            <Select
+              size="sm"
+              className="w-full"
+              bind:value={
+                () => view.skinSource ?? 'atoms',
+                (v) => {
+                  view.skinSource = v === 'backbone' ? 'backbone' : 'atoms'
+                }
+              }
+            >
+              <option value="atoms">Heavy atoms</option>
+              <option value="backbone">Backbone</option>
+            </Select>
+            <p class="text-[10px] leading-snug text-neutral-500 dark:text-neutral-400">
+              Backbone uses one atom per residue and is faster for very large selections.
+            </p>
+          </section>
+          <section class="space-y-2">
+            <p class="font-medium text-neutral-800 dark:text-neutral-300">Shrink factor</p>
+            <div class="flex items-center gap-2">
+              <span class="w-10 shrink-0 text-neutral-600 dark:text-neutral-400">Shrink</span>
+              <RangeInput
+                value={view.skinShrink ?? 0.5}
+                min={0.1}
+                max={0.9}
+                step={0.01}
+                decimals={2}
+                oninput={(v) => {
+                  view.skinShrink = Math.max(0.1, Math.min(0.9, Number(v)))
+                }}
+              />
+            </div>
+            <div class="flex justify-between text-[10px] text-neutral-500 dark:text-neutral-500">
+              <span>Smooth</span>
+              <span>Tight</span>
+            </div>
+            <p class="text-[10px] leading-snug text-neutral-500 dark:text-neutral-400">
+              Skin surface from Geogram, by Bruno Lévy and Matthieu Chavent.
+            </p>
+          </section>
+        {/if}
+
         <!-- Ball-stick atom & bond size -->
         {#if view.representation.type === 'ball-stick'}
           <section class="space-y-2">
@@ -1801,7 +1894,9 @@ Coordinate clip (use Update each frame on a trajectory):
               </div>
             {/each}
             <div class="space-y-1.5 pt-1">
-              <p class="text-[11px] font-medium text-neutral-700 dark:text-neutral-300">Bond color</p>
+              <p class="text-[11px] font-medium text-neutral-700 dark:text-neutral-300">
+                Bond color
+              </p>
               <label class="flex cursor-pointer items-center gap-2">
                 <input
                   type="radio"
@@ -2002,8 +2097,8 @@ Coordinate clip (use Update each frame on a trajectory):
             {#each Object.keys(MATERIAL_PRESETS) as preset (preset)}
               <button
                 type="button"
-                class="rounded px-2 py-0.5 text-[10px] capitalize transition-colors {(view.material?.preset ??
-                'Default') === preset
+                class="rounded px-2 py-0.5 text-[10px] capitalize transition-colors {(view.material
+                  ?.preset ?? 'Default') === preset
                   ? 'bg-blue-600 text-white'
                   : 'bg-neutral-200 text-neutral-700 hover:bg-neutral-300 dark:bg-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-700'}"
                 onclick={() => applyMaterialPreset(preset)}>{preset}</button
@@ -2020,34 +2115,46 @@ Coordinate clip (use Update each frame on a trajectory):
               <div class="flex items-center gap-2">
                 <span class="w-12 shrink-0 text-neutral-600 dark:text-neutral-400">Color</span>
                 <ColorInput size="sm" bind:value={view.material.outlineColor} />
-                <Input type="text" size="sm" className="field-input flex-1" bind:value={view.material.outlineColor} />
+                <Input
+                  type="text"
+                  size="sm"
+                  className="field-input flex-1"
+                  bind:value={view.material.outlineColor}
+                />
               </div>
               <div class="flex items-center gap-2">
                 <span class="w-12 shrink-0 text-neutral-600 dark:text-neutral-400">Width</span>
-                <RangeInput bind:value={view.material.outlineWidth} min={0.04} max={0.35} step={0.01} decimals={2} />
+                <RangeInput
+                  bind:value={view.material.outlineWidth}
+                  min={0.04}
+                  max={0.35}
+                  step={0.01}
+                  decimals={2}
+                />
               </div>
               <label class="flex items-center gap-2 text-neutral-700 dark:text-neutral-300">
                 <input type="checkbox" bind:checked={view.material.useGoodsellLighting} />
                 Flat Goodsell lighting
               </label>
               <p class="text-[10px] leading-snug text-neutral-500 dark:text-neutral-400">
-                Lighting is restored automatically when you switch to another material or disable this
-                option.
+                Lighting is restored automatically when you switch to another material or disable
+                this option.
               </p>
             </div>
           {:else if isGlowingMaterial(view.material)}
             <div class="space-y-2 rounded border border-neutral-200 p-2 dark:border-neutral-700">
               <p class="text-[10px] leading-snug text-neutral-500 dark:text-neutral-400">
-                Atoms act as colored bulbs: they emit light into the scene and tint nearby
-                surfaces. Use a tight selection (e.g. ligand) or “Selected atoms only” for a few
-                bright sources inside a protein.
+                Atoms act as colored bulbs: they emit light into the scene and tint nearby surfaces.
+                Use a tight selection (e.g. ligand) or “Selected atoms only” for a few bright
+                sources inside a protein.
               </p>
               <label class="flex items-center gap-2 text-neutral-700 dark:text-neutral-300">
                 <input type="checkbox" bind:checked={view.material.glowEmitLight} />
                 Emit scene light from atoms
               </label>
               <div class="flex items-center gap-2">
-                <span class="w-16 shrink-0 text-neutral-600 dark:text-neutral-400">Bulb filter</span>
+                <span class="w-16 shrink-0 text-neutral-600 dark:text-neutral-400">Bulb filter</span
+                >
                 <select
                   class="field-input flex-1 rounded px-1.5 py-0.5 text-[11px]"
                   bind:value={view.material.glowAtomFilter}
@@ -2058,7 +2165,7 @@ Coordinate clip (use Update each frame on a trajectory):
                 </select>
               </div>
               {#if glowingBulbStats}
-                <p class="text-[10px] tabular-nums text-neutral-600 dark:text-neutral-400">
+                <p class="text-[10px] text-neutral-600 tabular-nums dark:text-neutral-400">
                   {#if glowingBulbStats.disabled}
                     Scene bulbs off (enable “Emit scene light”).
                   {:else if glowingBulbStats.needsSelection}
@@ -2093,7 +2200,8 @@ Coordinate clip (use Update each frame on a trajectory):
               {/if}
               {#each GLOWING_UI_SLIDERS as s (s.key)}
                 <div class="flex items-center gap-2">
-                  <span class="w-16 shrink-0 text-neutral-600 dark:text-neutral-400">{s.label}</span>
+                  <span class="w-16 shrink-0 text-neutral-600 dark:text-neutral-400">{s.label}</span
+                  >
                   <RangeInput
                     value={view.material[s.key] ??
                       (s.key === 'emissiveIntensity' ? 2.5 : GLOWING_MATERIAL_DEFAULTS[s.key])}
@@ -2114,7 +2222,8 @@ Coordinate clip (use Update each frame on a trajectory):
               {/each}
               {#each [{ label: 'Metalness', key: 'metalness' }, { label: 'Roughness', key: 'roughness' }] as s (s.key)}
                 <div class="flex items-center gap-2">
-                  <span class="w-16 shrink-0 text-neutral-600 dark:text-neutral-400">{s.label}</span>
+                  <span class="w-16 shrink-0 text-neutral-600 dark:text-neutral-400">{s.label}</span
+                  >
                   <RangeInput
                     value={view.material[s.key] ?? (s.key === 'roughness' ? 0.15 : 0)}
                     min={0}
@@ -2133,12 +2242,33 @@ Coordinate clip (use Update each frame on a trajectory):
               {/each}
               <p class="text-[10px] leading-snug text-neutral-500 dark:text-neutral-400">
                 Surface glow = atoms tint themselves (always all of them). Max bulbs = how many
-                atoms also cast point light into the scene (capped at {GLOW_LIGHTS_HARD_MAX} for
-                WebGL). If Surface glow is high, changing Max bulbs is hard to notice — lower
-                Surface glow and raise Light power, or use a small selection / “Selected only”.
+                atoms also cast point light into the scene (capped at {GLOW_LIGHTS_HARD_MAX} for WebGL).
+                If Surface glow is high, changing Max bulbs is hard to notice — lower Surface glow and
+                raise Light power, or use a small selection / “Selected only”.
               </p>
             </div>
           {:else}
+            {#if isMaterialEffect(view.material?.preset)}
+              <p class="text-[10px] leading-snug text-neutral-500 dark:text-neutral-400">
+                {MATERIAL_EFFECTS[view.material.preset].description}
+                {#if view.representation?.type === 'points'}
+                  This finish applies to atoms, bonds, ribbons and surfaces.
+                {/if}
+              </p>
+              <div class="flex items-center gap-2">
+                <span class="w-16 shrink-0 text-neutral-600 dark:text-neutral-400">Intensity</span>
+                <RangeInput
+                  value={view.material.effectStrength ?? 1}
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  decimals={2}
+                  oninput={(val) => {
+                    view.material = { ...view.material, effectStrength: val }
+                  }}
+                />
+              </div>
+            {/if}
             {#each [{ label: 'Metalness', key: 'metalness', min: 0, max: 1, step: 0.01 }, { label: 'Roughness', key: 'roughness', min: 0, max: 1, step: 0.01 }, { label: 'Glow', key: 'emissiveIntensity', min: 0, max: 2, step: 0.05 }] as s (s.key)}
               <div class="flex items-center gap-2">
                 <span class="w-16 shrink-0 text-neutral-600 dark:text-neutral-400">{s.label}</span>
@@ -2215,8 +2345,8 @@ Coordinate clip (use Update each frame on a trajectory):
                     2
                   )
                   patchClip({ mode: 'camera', near: range.near, far: range.far })
-                }}
-              >Camera slab</button>
+                }}>Camera slab</button
+              >
               <button
                 type="button"
                 title="Cut along a fixed world axis"
@@ -2232,15 +2362,16 @@ Coordinate clip (use Update each frame on a trajectory):
                     2
                   )
                   patchClip({ mode: 'world', near: range.near, far: range.far })
-                }}
-              >World axis</button>
+                }}>World axis</button
+              >
             </div>
             {#if clipUi.mode === 'world'}
               <div class="flex flex-wrap gap-1">
-                {#each (['x', 'y', 'z']) as ax (ax)}
+                {#each ['x', 'y', 'z'] as ax (ax)}
                   <button
                     type="button"
-                    class="rounded px-2 py-0.5 text-[10px] uppercase transition-colors {clipUi.axis === ax
+                    class="rounded px-2 py-0.5 text-[10px] uppercase transition-colors {clipUi.axis ===
+                    ax
                       ? 'bg-blue-600 text-white'
                       : 'bg-neutral-200 text-neutral-700 hover:bg-neutral-300 dark:bg-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-700'}"
                     onclick={() => {
@@ -2259,16 +2390,15 @@ Coordinate clip (use Update each frame on a trajectory):
                         near: range.near,
                         far: range.far
                       })
-                    }}
-                  >{ax}</button>
+                    }}>{ax}</button
+                  >
                 {/each}
               </div>
             {/if}
             <div class="flex items-center gap-2">
               <span
                 class="w-10 shrink-0 text-neutral-600 dark:text-neutral-400"
-                title="Keep geometry at or beyond this coordinate"
-              >Near</span
+                title="Keep geometry at or beyond this coordinate">Near</span
               >
               <RangeInput
                 value={clipUi.near}
@@ -2285,8 +2415,7 @@ Coordinate clip (use Update each frame on a trajectory):
             <div class="flex items-center gap-2">
               <span
                 class="w-10 shrink-0 text-neutral-600 dark:text-neutral-400"
-                title="Keep geometry at or before this coordinate"
-              >Far</span
+                title="Keep geometry at or before this coordinate">Far</span
               >
               <RangeInput
                 value={clipUi.far}
@@ -2306,8 +2435,8 @@ Coordinate clip (use Update each frame on a trajectory):
               size="sm"
               className="text-xs"
               title="Set Near/Far from this representation’s atoms"
-              onclick={fitClipToView}
-            >Fit to view</Button>
+              onclick={fitClipToView}>Fit to view</Button
+            >
           {/if}
         </section>
 
@@ -2380,7 +2509,9 @@ Coordinate clip (use Update each frame on a trajectory):
     }}
   >
     <div class="flex flex-col">
-      <div class="flex items-center justify-between border-b border-neutral-200 px-3 py-2 dark:border-neutral-700">
+      <div
+        class="flex items-center justify-between border-b border-neutral-200 px-3 py-2 dark:border-neutral-700"
+      >
         <span class="text-sm font-medium">MDAnalysis Selection Language</span>
         <button
           type="button"

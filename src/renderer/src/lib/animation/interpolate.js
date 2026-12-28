@@ -9,7 +9,9 @@ import { interpolateLabelLift } from '../viewer/labelStyle.js'
 import { lerpPatches } from '../viewer/workingCoords.js'
 import { interpolateTrajFrame } from './trajFrame.js'
 import { normalizeClip } from '../viewer/viewClip.js'
+import { normalizeSkinShrink, normalizeSkinSource } from '../viewer/skinSettings.js'
 import { buildMaterialFromPreset, GOODSELL_MATERIAL_DEFAULTS, GLOWING_MATERIAL_DEFAULTS } from '../colorSchemes.js'
+import { isMaterialEffect } from '../materialEffects.js'
 
 /**
  * @param {import('./schema.js').AnimationCameraPose} cam
@@ -401,6 +403,7 @@ function isLerpableMaterialColorKey(key, va, vb) {
  * @param {string | undefined} preset
  */
 function shaderFamily(preset) {
+  if (isMaterialEffect(preset)) return `finish:${preset}`
   if (preset === 'Goodsell') return 'goodsell'
   if (preset === 'Glowing') return 'glowing'
   return 'standard'
@@ -431,6 +434,7 @@ const MATERIAL_NUMERIC_KEYS = [
   'roughness',
   'emissiveIntensity',
   'outlineWidth',
+  'effectStrength',
   'glowLightIntensity',
   'glowLightDistance',
   'glowLightDecay',
@@ -447,15 +451,11 @@ function interpolateMaterial(a, b, t) {
   const mb = materialWithDefaults(b && typeof b === 'object' ? b : {})
   const familyA = shaderFamily(/** @type {string} */ (ma.preset))
   const familyB = shaderFamily(/** @type {string} */ (mb.preset))
-  // Goodsell / Glowing shaders stay on the source until the destination key.
-  const preset =
-    familyA !== familyB
-      ? t >= 0.999
-        ? mb.preset
-        : ma.preset
-      : t < 0.5
-        ? ma.preset
-        : mb.preset
+  // Goodsell and Glowing switch as a whole at the middle of the transition.
+  if (familyA !== familyB) {
+    return t < 0.5 ? ma : mb
+  }
+  const preset = t < 0.5 ? ma.preset : mb.preset
   const out = { ...(t < 0.5 ? ma : mb), preset }
   for (const key of MATERIAL_NUMERIC_KEYS) {
     const va = ma[key]
@@ -611,6 +611,8 @@ export function interpolateView(a, b, t) {
     quality: Math.round(lerpNum(a.quality ?? 3, b.quality ?? 3, t)),
     surfaceInflate: lerpNum(a.surfaceInflate ?? 0.25, b.surfaceInflate ?? 0.25, t),
     surfaceSource: (t < 0.5 ? a.surfaceSource : b.surfaceSource) === 'backbone' ? 'backbone' : 'atoms',
+    skinShrink: lerpNum(normalizeSkinShrink(a.skinShrink), normalizeSkinShrink(b.skinShrink), t),
+    skinSource: normalizeSkinSource(t < 0.5 ? a.skinSource : b.skinSource),
     surfaceSubdivision: Math.max(
       0,
       Math.min(8, lerpNum(a.surfaceSubdivision ?? 0, b.surfaceSubdivision ?? 0, t))
@@ -755,9 +757,19 @@ export function interpolateScene(a, b, t) {
       typeof vb === 'string'
     ) {
       out[key] = t < 0.5 ? va : vb
+    } else if (
+      key === 'directionalLights' &&
+      Array.isArray(va) &&
+      Array.isArray(vb) &&
+      va.length !== vb.length &&
+      (t <= 0 || t >= 1)
+    ) {
+      out[key] = t <= 0 ? va : vb
     } else if (key === 'directionalLights' && Array.isArray(va) && Array.isArray(vb)) {
-      out[key] = vb.map((light, i) => {
-        const la = /** @type {Record<string, unknown>} */ (va[i] ?? light)
+      const count = Math.max(va.length, vb.length)
+      out[key] = Array.from({ length: count }, (_, i) => {
+        const light = vb[i] ?? { ...va[i], intensity: 0 }
+        const la = /** @type {Record<string, unknown>} */ (va[i] ?? { ...light, intensity: 0 })
         const lb = /** @type {Record<string, unknown>} */ (light)
         const posA = /** @type {number[]} */ (la.position ?? [0, 0, 0])
         const posB = /** @type {number[]} */ (lb.position ?? [0, 0, 0])
@@ -915,6 +927,28 @@ export function interpolateScene(a, b, t) {
       }
     } else if (t >= 0.5) {
       out[key] = vb
+    }
+  }
+  // Blend the colors actually shown, including backgrounds that follow the theme.
+  const hasBackground =
+    typeof a.backgroundMode === 'string' && typeof b.backgroundMode === 'string'
+  if (hasBackground && t > 0 && t < 1) {
+    /** @param {Record<string, unknown>} scene */
+    const background = (scene) => {
+      if (scene.backgroundMode === 'custom' && typeof scene.customBackgroundHex === 'string') {
+        return scene.customBackgroundHex
+      }
+      return scene.theme === 'light' ? '#e8eaef' : '#0c0e12'
+    }
+    const ba = background(a)
+    const bb = background(b)
+    if (
+      (a.backgroundMode !== b.backgroundMode || (a.backgroundMode !== 'custom' && ba !== bb)) &&
+      ba.startsWith('#') &&
+      bb.startsWith('#')
+    ) {
+      out.backgroundMode = 'custom'
+      out.customBackgroundHex = lerpHex(ba, bb, t)
     }
   }
   return out

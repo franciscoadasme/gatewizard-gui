@@ -204,7 +204,7 @@ const seeThrough = { value: false }
  * @param {string} key distinguishes this patch in three.js's program cache
  * @param {(shader: { vertexShader: string, fragmentShader: string, uniforms: Record<string, any> }) => void} patch
  */
-function addShaderPatch(material, key, patch) {
+export function addShaderPatch(material, key, patch) {
   const before = Object.hasOwn(material, 'onBeforeCompile') ? material.onBeforeCompile : null
   const beforeKey = Object.hasOwn(material, 'customProgramCacheKey')
     ? material.customProgramCacheKey

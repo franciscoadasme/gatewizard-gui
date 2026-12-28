@@ -1,4 +1,5 @@
 import { Color } from 'three'
+import { MATERIAL_EFFECTS } from './materialEffects.js'
 
 /**
  * @typedef {{ x: number, y: number, z: number, element: string, name: string, res_name?: string, chain_id?: string }} AtomLike
@@ -6,64 +7,97 @@ import { Color } from 'three'
 
 // ── Chain palette (10 distinct colours, cycled) ──────────────────────────────
 export const CHAIN_PALETTE_HEX = [
-  '#e6194b', '#3cb44b', '#ffe119', '#0082c8',
-  '#f58231', '#911eb4', '#46f0f0', '#f032e6',
-  '#d2f53c', '#008080'
+  '#e6194b',
+  '#3cb44b',
+  '#ffe119',
+  '#0082c8',
+  '#f58231',
+  '#911eb4',
+  '#46f0f0',
+  '#f032e6',
+  '#d2f53c',
+  '#008080'
 ]
 
 // ── Residue-nature mapping ────────────────────────────────────────────────────
 export const RESIDUE_NATURE = /** @type {Record<string, string>} */ ({
-  ASP: 'acidic', GLU: 'acidic',
-  ARG: 'basic', LYS: 'basic', HIS: 'basic',
-  SER: 'polar', THR: 'polar', ASN: 'polar', GLN: 'polar',
-  ALA: 'aliphatic', VAL: 'aliphatic', LEU: 'aliphatic', ILE: 'aliphatic', MET: 'aliphatic',
-  PHE: 'aromatic', TRP: 'aromatic', TYR: 'aromatic',
-  CYS: 'special', GLY: 'special', PRO: 'special'
+  ASP: 'acidic',
+  GLU: 'acidic',
+  ARG: 'basic',
+  LYS: 'basic',
+  HIS: 'basic',
+  SER: 'polar',
+  THR: 'polar',
+  ASN: 'polar',
+  GLN: 'polar',
+  ALA: 'aliphatic',
+  VAL: 'aliphatic',
+  LEU: 'aliphatic',
+  ILE: 'aliphatic',
+  MET: 'aliphatic',
+  PHE: 'aromatic',
+  TRP: 'aromatic',
+  TYR: 'aromatic',
+  CYS: 'special',
+  GLY: 'special',
+  PRO: 'special'
 })
 
 export const RESIDUE_NATURE_COLORS = /** @type {Record<string, string>} */ ({
-  acidic:    '#dc3c3c',
-  basic:     '#4664dc',
-  polar:     '#3cb44b',
+  acidic: '#dc3c3c',
+  basic: '#4664dc',
+  polar: '#3cb44b',
   aliphatic: '#e6c832',
-  aromatic:  '#f09632',
-  special:   '#aa50c8',
-  other:     '#b4b4b4'
+  aromatic: '#f09632',
+  special: '#aa50c8',
+  other: '#b4b4b4'
 })
 
 export const RESIDUE_NATURE_LABELS = /** @type {Record<string, string>} */ ({
-  acidic: 'Acidic', basic: 'Basic', polar: 'Polar',
-  aliphatic: 'Aliphatic', aromatic: 'Aromatic',
-  special: 'Special', other: 'Other'
+  acidic: 'Acidic',
+  basic: 'Basic',
+  polar: 'Polar',
+  aliphatic: 'Aliphatic',
+  aromatic: 'Aromatic',
+  special: 'Special',
+  other: 'Other'
 })
 
 // ── Secondary structure colours ──────────────────────────────────────────────
 /** Default hex colours per secondary structure code. Mutable per-view. */
 export const SS_COLORS_DEFAULT = /** @type {Record<string, string>} */ ({
-  H:  '#b48dda',  // alpha helix  – lavender   RGB(180,141,218)
-  G:  '#7b3fb5',  // 3-10 helix   – medium violet RGB(123,63,181)
-  I:  '#3d1a6e',  // pi helix     – deep indigo  RGB(61,26,110)
-  PP: '#f9c74f',  // polyproline  – golden yellow
-  E:  '#2196a6',  // beta sheet   – deep teal
-  C:  '#e8e8e8',  // coil         – light gray
-  T:  '#b5d5c8'   // turn         – soft sage green
+  H: '#b48dda', // alpha helix  – lavender   RGB(180,141,218)
+  G: '#7b3fb5', // 3-10 helix   – medium violet RGB(123,63,181)
+  I: '#3d1a6e', // pi helix     – deep indigo  RGB(61,26,110)
+  PP: '#f9c74f', // polyproline  – golden yellow
+  E: '#2196a6', // beta sheet   – deep teal
+  C: '#e8e8e8', // coil         – light gray
+  T: '#b5d5c8' // turn         – soft sage green
 })
 
 export const SS_LABELS = /** @type {Record<string, string>} */ ({
-  H: 'Alpha helix', G: '3-10 helix', I: 'Pi helix',
-  PP: 'Polyproline', E: 'Sheet', C: 'Coil', T: 'Turn'
+  H: 'Alpha helix',
+  G: '3-10 helix',
+  I: 'Pi helix',
+  PP: 'Polyproline',
+  E: 'Sheet',
+  C: 'Coil',
+  T: 'Turn'
 })
 
 // ── Material presets ─────────────────────────────────────────────────────────
 /** [metalness, roughness, emissiveIntensity] */
 export const MATERIAL_PRESETS = /** @type {Record<string, [number,number,number]>} */ ({
-  Default:  [0.08, 0.48, 0.0],
-  Shiny:    [0.10, 0.10, 0.0],
-  Matte:    [0.00, 0.90, 0.05],
-  Metallic: [0.80, 0.20, 0.0],
-  Plastic:  [0.05, 0.30, 0.0],
-  Glowing:  [0.00, 0.15, 2.5],
-  Goodsell: [0.0, 1.0, 0.0]
+  Default: [0.08, 0.48, 0.0],
+  Shiny: [0.1, 0.1, 0.0],
+  Matte: [0.0, 0.9, 0.05],
+  Metallic: [0.8, 0.2, 0.0],
+  Plastic: [0.05, 0.3, 0.0],
+  Glowing: [0.0, 0.15, 2.5],
+  Goodsell: [0.0, 1.0, 0.0],
+  ...Object.fromEntries(
+    Object.entries(MATERIAL_EFFECTS).map(([name, effect]) => [name, effect.values])
+  )
 })
 
 /** Per-view bulb options when preset is Glowing. */
@@ -92,9 +126,16 @@ export const GLOWING_UI_SLIDERS = [
 
 /** Pastel chain palette for the Goodsell material (Mol* / David Goodsell style). */
 export const GOODSELL_CHAIN_PALETTE_HEX = [
-  '#f4a3a8', '#a8d4a0', '#9ec5e8', '#f7d08a',
-  '#c5a3d9', '#7ec8c8', '#f5b87a', '#b8c4e8',
-  '#e8a0c8', '#98d4b0'
+  '#f4a3a8',
+  '#a8d4a0',
+  '#9ec5e8',
+  '#f7d08a',
+  '#c5a3d9',
+  '#7ec8c8',
+  '#f5b87a',
+  '#b8c4e8',
+  '#e8a0c8',
+  '#98d4b0'
 ]
 
 /** Per-view Goodsell options (stored on view.material when preset is Goodsell). */
@@ -139,6 +180,9 @@ export function buildMaterialFromPreset(preset) {
   }
   if (preset === 'Glowing') {
     return { preset, metalness, roughness, emissiveIntensity, ...GLOWING_MATERIAL_DEFAULTS }
+  }
+  if (Object.prototype.hasOwnProperty.call(MATERIAL_EFFECTS, preset)) {
+    return { preset, metalness, roughness, emissiveIntensity, effectStrength: 1 }
   }
   return { preset, metalness, roughness, emissiveIntensity }
 }
@@ -222,10 +266,33 @@ export function cpkScheme({ carbonColor = undefined } = {}) {
     // Exact match first (H, Cl, …), then title-case so MDA's "CL"/"NA" resolve
     if (colors[raw]) return colors[raw]
     const key =
-      raw.length === 1
-        ? raw.toUpperCase()
-        : raw[0].toUpperCase() + raw.slice(1).toLowerCase()
+      raw.length === 1 ? raw.toUpperCase() : raw[0].toUpperCase() + raw.slice(1).toLowerCase()
     return colors[key] ?? fallback
+  }
+}
+
+/**
+ * CPK colors, with each residue's carbon given its own palette color.
+ * @returns {(atom: AtomLike & { res_id?: number, chainId?: string }) => Color}
+ */
+export function cpkResidueScheme() {
+  const base = cpkScheme()
+  /** @type {Map<string, Color>} */
+  const cache = new Map()
+  return (atom) => {
+    const raw = String(atom.element ?? '').trim()
+    const element =
+      raw.length === 1 ? raw.toUpperCase() : raw[0]?.toUpperCase() + raw.slice(1).toLowerCase()
+    if (element !== 'C') return base(atom)
+    const key = `${atom.chain_id ?? atom.chainId ?? ''}:${atom.res_id ?? ''}:${atom.res_name ?? ''}`
+    let color = cache.get(key)
+    if (!color) {
+      let hash = 0
+      for (let i = 0; i < key.length; i++) hash = (hash * 33 + key.charCodeAt(i)) >>> 0
+      color = COLOR_PALETTE[hash % COLOR_PALETTE.length].clone()
+      cache.set(key, color)
+    }
+    return color
   }
 }
 
@@ -372,5 +439,84 @@ export function ssScheme(residues, ssColorsHex = {}) {
   return (atom) => {
     const code = atomSs.get(atom.index) ?? 'C'
     return colorCache.get(code) ?? fallback
+  }
+}
+
+/** Coordinated chain colors used by the artistic style presets. */
+export const STYLE_PALETTES = /** @type {Record<string, string[]>} */ ({
+  'style-aurora': ['#16e0b0', '#8b5cf6', '#0ea5e9', '#d946ef', '#34d399', '#6366f1'],
+  'style-gold': ['#f5c451', '#d98b2b', '#ffe08a', '#c87533', '#f2b84b', '#e8a94a'],
+  'style-sunset': ['#ff5e3a', '#d946a8', '#ffb703', '#8b3fd9', '#ff8c42', '#f43f5e'],
+  'style-ice': ['#a5e8ff', '#8f9cff', '#d8f6ff', '#67c7e8', '#c4b5fd', '#7dd3fc'],
+  'style-neon': ['#ff2bd6', '#00e5ff', '#b6ff3b', '#ff8a00', '#8b5cf6', '#ffe600'],
+  'style-candy': ['#ff6f91', '#3ec9b8', '#ffb84d', '#9b7bea', '#5aa9f0', '#f78c5a'],
+  'style-large': ['#ff6b9a', '#4cc9f0', '#ffc857', '#a78bfa', '#4ade80', '#fb923c'],
+  'style-constellation': ['#4cc9f0', '#f72585', '#b8f34a', '#ffd166', '#9d8df1', '#ff8c42'],
+  'style-prism': ['#4361ee', '#00b4d8', '#2ec4b6', '#a3e635', '#ff8c42', '#f72585', '#b5179e'],
+  'style-ocean': ['#00a6a6', '#0077b6', '#48cae4', '#3a0ca3', '#06d6a0'],
+  'style-lava': ['#ff2a00', '#ff7b00', '#ffc300', '#e6005c'],
+  'style-comic': ['#ff3b30', '#2f80ed', '#ffcc00', '#34c759', '#af52de', '#ff9500'],
+  'style-pearl': ['#f7d6e0', '#c9dcf5', '#d8ccf1', '#c7e9e4', '#f6e7c1'],
+  'style-velvet': ['#a21caf', '#be185d', '#6d28d9', '#9f1239', '#4338ca'],
+  'style-gummy': ['#ff3d71', '#ff9f1c', '#ff4f9a', '#ffb000'],
+  'style-marble': ['#3f8f7f', '#d6d3c5', '#4b7f8c', '#a8a29e'],
+  'style-copper': ['#d97745', '#2aa198', '#e8a87c', '#4f7cac', '#c96f53']
+})
+
+/** Palettes that flow through all their colors along each chain. */
+const STYLE_GRADIENTS = new Set(['style-prism', 'style-ocean', 'style-lava', 'style-constellation'])
+
+/**
+ * @param {string} name
+ * @returns {boolean}
+ */
+export function isStylePalette(name) {
+  return Object.prototype.hasOwnProperty.call(STYLE_PALETTES, name)
+}
+
+/** @param {string} name */
+export function stylePaletteScheme(name) {
+  const palette = STYLE_PALETTES[name] ?? CHAIN_PALETTE_HEX
+  const colors = palette.map((hex) => new Color(hex))
+  /** @type {Map<string, number>} */
+  const chains = new Map()
+  /** @type {Map<string, Color>} */
+  const cache = new Map()
+  return (/** @type {AtomLike & { res_id?: number, chainId?: string }} */ atom) => {
+    const chain = String(atom.chain_id ?? atom.chainId ?? '')
+    let ci = chains.get(chain)
+    if (ci === undefined) {
+      ci = chains.size
+      chains.set(chain, ci)
+    }
+    if (STYLE_GRADIENTS.has(name)) {
+      const raw = Number(atom.res_id ?? 0)
+      const residue = Number.isFinite(raw) ? raw : 0
+      const last = colors.length - 1
+      const period = 2 * last
+      const pos = (((residue / 28 + ci * 2) % period) + period) % period
+      const folded = pos <= last ? pos : period - pos
+      const step = Math.round(folded * 8)
+      const key = `gradient:${step}`
+      let color = cache.get(key)
+      if (!color) {
+        const i = Math.min(last - 1, Math.floor(step / 8))
+        color = colors[i].clone().lerp(colors[i + 1], step / 8 - i)
+        cache.set(key, color)
+      }
+      return color
+    }
+    // A gentle gradient along each chain also gives single-chain proteins depth.
+    const residue = Number(atom.res_id ?? 0)
+    const step = Number.isFinite(residue) ? Math.round(((Math.sin(residue / 45) + 1) / 2) * 4) : 0
+    const key = `${ci}:${step}`
+    let color = cache.get(key)
+    if (!color) {
+      color = colors[ci % colors.length].clone()
+      const next = colors[(ci + 2) % colors.length]
+      color.lerp(next, step * 0.07)
+      cache.set(key, color)
+    }
+    return color
   }
 }

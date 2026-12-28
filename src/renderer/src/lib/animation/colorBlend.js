@@ -3,10 +3,13 @@ import {
   chainScheme,
   constantScheme,
   cpkScheme,
+  cpkResidueScheme,
   defaultColorScheme,
   goodsellChainScheme,
+  isStylePalette,
   residueNatureScheme,
-  ssScheme
+  ssScheme,
+  stylePaletteScheme
 } from '../colorSchemes.js'
 
 /**
@@ -28,6 +31,7 @@ export function rebuildColorScheme(colorScheme, view) {
   if (name === 'chain') return { name, resolver: chainScheme() }
   if (name === 'goodsell') return { name, resolver: goodsellChainScheme() }
   if (name === 'residue_nature') return { name, resolver: residueNatureScheme() }
+  if (isStylePalette(name)) return { name, resolver: stylePaletteScheme(name) }
   if (name === 'ss') {
     const residues = view.residues
     const ssColors = view.ssColors
@@ -37,6 +41,7 @@ export function rebuildColorScheme(colorScheme, view) {
     }
   }
   if (name === 'cpk') return { name, resolver: cpkScheme() }
+  if (name === 'cpk-resid') return { name, resolver: cpkResidueScheme() }
   return { name: 'default', resolver: defaultColorScheme }
 }
 

@@ -117,6 +117,14 @@ export function isAtomPickableInView(view, atom) {
   if (repr === 'cartoon' || repr === 'tube') {
     return isBackboneAtomName(atom.name)
   }
+  if (repr === 'skin') {
+    const element = String(/** @type {any} */ (atom).element ?? '').trim().toUpperCase()
+    if (element === 'H' || element === 'D' || element === 'T') return false
+    if (/** @type {any} */ (view).skinSource === 'backbone') {
+      const name = String(atom.name ?? '').trim()
+      return name === 'CA' || name === 'P' || name === "C4'" || name === 'C4*'
+    }
+  }
   return true
 }
 
@@ -140,6 +148,9 @@ export function pickRadiusPx(repr, atom, pxPerUnit, minThreshold) {
   if (repr === 'points') {
     return Math.max(8, minThreshold * 0.55)
   }
+  if (repr === 'skin') {
+    return Math.max(minThreshold, vdwRadius(atom.element) * 1.15 * pxPerUnit)
+  }
   // vdw (and unknown): full sphere
   return Math.max(minThreshold, vdwRadius(atom.element) * pxPerUnit)
 }
@@ -152,7 +163,7 @@ export function pickRadiusPx(repr, atom, pxPerUnit, minThreshold) {
 function representationPickPriority(repr) {
   if (repr === 'vdw' || repr === 'ball-stick' || repr === 'licorice') return 0
   if (repr === 'points') return 1
-  if (repr === 'cartoon' || repr === 'tube') return 2
+  if (repr === 'cartoon' || repr === 'tube' || repr === 'skin') return 2
   return 3
 }
 
@@ -280,16 +291,27 @@ export function pickAtomFromViews(views, camera, w, h, cx, cy, minThreshold = 20
     const columns = atomColumns(atoms)
     const { codes: nameCodes, values: names } = columns.name
     const { codes: elementCodes, values: elements } = columns.element
-    const pickable = names.map((name) => isAtomPickableInView(view, { name }))
+    const pickable =
+      repr === 'skin'
+        ? null
+        : names.map((name) => isAtomPickableInView(view, { name }))
     const radiusPx = elements.map((element) =>
       pickRadiusPx(repr, { element }, pxPerUnit, minThreshold)
     )
     const { index } = columns
+    // A backbone skin without backbone atoms draws the heavy atoms instead.
+    const skinPickView =
+      repr === 'skin' &&
+      /** @type {any} */ (view).skinSource === 'backbone' &&
+      !names.some((name) => isAtomPickableInView(view, { name }))
+        ? { ...view, skinSource: 'atoms' }
+        : view
 
     for (let i = 0; i < atoms.length; i++) {
-      if (!pickable[nameCodes[i]]) continue
+      if (pickable && !pickable[nameCodes[i]]) continue
 
       const atom = atoms[i]
+      if (!pickable && !isAtomPickableInView(skinPickView, atom)) continue
       const o = index[i] * 3
       const packed = xyz && o >= 0 && o + 2 < xyz.length
       const px = packed ? xyz[o] : atom.x

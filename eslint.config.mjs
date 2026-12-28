@@ -3,7 +3,7 @@ import eslintConfigPrettier from '@electron-toolkit/eslint-config-prettier'
 import eslintPluginSvelte from 'eslint-plugin-svelte'
 
 export default [
-  { ignores: ['**/node_modules', '**/dist', '**/out'] },
+  { ignores: ['**/node_modules', '**/dist', '**/out', '**/src/renderer/src/lib/viewer/geogram/**'] },
   eslintConfig,
   ...eslintPluginSvelte.configs['flat/recommended'],
   {

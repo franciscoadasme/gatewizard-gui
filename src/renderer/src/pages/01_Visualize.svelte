@@ -45,6 +45,17 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
   import { exposePerfHooks, perfStart, perfTime } from '../lib/viewer/perf.js'
   import { geometryQueue } from '../lib/viewer/geometryQueue.js'
   import { autoGroupSteps, autoGroupsForStructure } from '../lib/viewer/autoGroups.js'
+  import {
+    captureCustomStyle,
+    sceneForPreset,
+    sceneWithBackground,
+    styleGeneratedViews,
+    styleGroupOf,
+    viewsNeedGoodsellLighting
+  } from '../lib/viewer/stylePresets.js'
+  import StylePresetsMenu from '../components/StylePresetsMenu.svelte'
+  import { captureStyleThumbnail } from '../lib/viewer/styleThumbnails.js'
+  import PresetGlowLights from '../components/viewer/PresetGlowLights.svelte'
   import { rawList } from '../lib/viewer/rawList.js'
   import {
     buildSelectionGroups,
@@ -67,6 +78,21 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
 
   /** Reused Color instance for edit mode selection outline. */
   const OUTLINE_COLOR = new Color(0xffdd00) // yellow → BackSide outline for selected group
+
+  /** Skin is loaded when it is first shown or is upcoming in an animation. */
+  /** @type {Promise<{ default: any }> | null} */
+  let skinModule = null
+  function loadSkinSurface() {
+    if (!skinModule) {
+      skinModule = trackViewerWork(
+        import('../components/viewer/nxt/SkinSurface.svelte').catch((error) => {
+          skinModule = null
+          throw error
+        })
+      )
+    }
+    return skinModule
+  }
   const _outlineGetColor = () => OUTLINE_COLOR
   import {
     getStructure,
@@ -126,6 +152,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
   import { createEmptyProject, normalizeExportQuality, normalizeProject, sortKeyframes, serializeAnimationProject } from '../lib/animation/schema.js'
   import {
     cameraChannelNeedsKey,
+    scenesApproximatelyEqual,
     coordPatchesApproximatelyEqual,
     overlaysApproximatelyEqual,
     viewsApproximatelyEqual,
@@ -134,6 +161,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
   import { DEFAULT_EASING_KIND } from '../lib/animation/easing.js'
   import {
     upsertChannelKey,
+    interpolateChannelsAtTime,
     findChannelSegment,
     migrateKeyframesToChannelTracks,
     captureLabelKeyTracks,
@@ -148,7 +176,9 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     captureViewerSnapshot,
     deserializeAtomLabels,
     deserializeMeasurements,
-    deserializeView
+    deserializeView,
+    serializeSceneSettings,
+    serializeView
   } from '../lib/animation/serialize.js'
   import { remapSavedStructureId } from '../lib/animation/overlayAtoms.js'
   import { applyCameraPose, waitForMainViewerReady } from '../lib/animation/cameraPose.js'
@@ -275,7 +305,11 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
   import { showAppError } from '../lib/appDialog.svelte.js'
   import { pushJobToast } from '../lib/jobNotifications.svelte.js'
   import { requestSidePanelExpand } from '../lib/pageSidePanelStore.svelte.js'
-  import { syncGoodsellSceneLighting } from '../lib/goodsellSceneLighting.svelte.js'
+  import {
+    adoptExplicitSceneLighting,
+    adoptSceneLightingForViews,
+    syncGoodsellSceneLighting
+  } from '../lib/goodsellSceneLighting.svelte.js'
   import { themeState } from '../lib/theme.svelte.js'
   import { themeBackgroundHex, viewerSettings } from '../lib/viewerSettings.svelte.js'
   import { getAppWindowIconUrl } from '../../../shared/brand.js'
@@ -1150,6 +1184,16 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     void previewPositions
     void viewerSettings.backgroundMode
     void viewerSettings.customBackgroundHex
+    void viewerSettings.lightMode
+    void viewerSettings.hemisphereSky
+    void viewerSettings.hemisphereGround
+    void viewerSettings.hemisphereIntensity
+    void viewerSettings.ambientColor
+    void viewerSettings.ambientIntensity
+    void viewerSettings.directionalLights
+    void viewerSettings.fog
+    void viewerSettings.shadows
+    void viewerSettings.dof
     if (!animateMode || animPlaying || !structure || !camera) return false
     try {
       const persistViews = views.filter((v) => !v._isSelHighlight)
@@ -1652,7 +1696,11 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
         quality: proteinAtoms > LARGE_VIEW_ATOM_LIMIT ? 1 : 3,
         showMultipleBonds: true,
         stickRoundness: 1.0,
-        bondColorMode: 'uniform',
+        bondColorMode:
+          struc.selection.startsWith('resname') &&
+          styleGroupOf({ selection: struc.selection, baseSelection: struc.selection, atoms: struc.atoms }) === 'ligand'
+            ? 'atoms'
+            : 'uniform',
         bondColor: '#b8b8bc',
         opacity: 1,
         surfaceInflate: 0.25,
@@ -1735,6 +1783,245 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       autoGeneratePhase = ''
     }
   }
+
+  /**
+   * @typedef {{
+   *   views: View[],
+   *   scene: Record<string, any>,
+   *   pending: string[] | null,
+   *   activeTrack: typeof animActiveTrack
+   * }} StyleUndo
+   *
+   * @typedef {'original' | 'dark' | 'light'} StyleBackgroundMode
+   */
+  /** @type {StyleUndo[]} */
+  let styleUndo = $state.raw([])
+
+  const presetGlowViews = $derived.by(() => {
+    /** @type {View[]} */
+    const out = []
+    for (const v of views) {
+      if (
+        v.material?.glowPreset &&
+        isGlowingMaterial(v.material) &&
+        v.material.glowEmitLight !== false &&
+        v.atoms?.length &&
+        isOwnerStructureVisible(v) &&
+        (isDrawn(v) || (animateMode && (trajPlaying || animPlaying)))
+      ) {
+        out.push(v)
+      }
+    }
+    return out
+  })
+
+  /** Auto-generated groups, reused when switching between styles. */
+  /** @type {WeakMap<object, { bonds: any, residues: any, groups: import('../lib/viewer/autoGroups.js').AutoGroup[] }>} */
+  const styleGroupCache = new WeakMap()
+
+  /** @param {Record<string, any>} scene */
+  function applyStyleScene(scene) {
+    applySceneSettings(scene)
+    adoptExplicitSceneLighting(viewsNeedGoodsellLighting(views))
+    mainViewerInvalidate.fn()
+  }
+
+  function captureCurrentStyle() {
+    const entry = structure
+    if (!entry) return null
+    const own = views.filter((v) => !v._isSelHighlight && v.structureId === entry.id)
+    if (!own.length) return null
+    const captured = captureCustomStyle(
+      own.map((v) => serializeView(v)),
+      own,
+      serializeSceneSettings()
+    )
+    const thumbnail = captureStyleThumbnail({
+      renderer: mainViewerRenderer.current,
+      scene: mainViewerScene.current,
+      camera: mainViewerCamera.current,
+      views: own,
+      xyz: trajStructure?.id === entry.id ? currentTrajXyz() : null
+    })
+    if (!thumbnail) return captured
+    const thumbnailTransparent = captureStyleThumbnail({
+      renderer: mainViewerRenderer.current,
+      scene: mainViewerScene.current,
+      camera: mainViewerCamera.current,
+      views: own,
+      xyz: trajStructure?.id === entry.id ? currentTrajXyz() : null,
+      transparent: true
+    })
+    return thumbnailTransparent
+      ? { ...captured, thumbnail, thumbnailTransparent }
+      : { ...captured, thumbnail }
+  }
+
+  /** @param {View[]} generated */
+  function registerStyledAnimationViews(generated) {
+    if (!animateMode) return
+    const order = views.map((v) => String(v.id))
+    for (const v of generated) registerViewTrack(animProject, String(v.id), order)
+    animProject = { ...animProject }
+    animPendingAuthoredViewIds = views.filter((v) => !v._isSelHighlight).map((v) => String(v.id))
+    animStyleReplacementPending = true
+  }
+
+  let animStyleReplacementPending = $state(false)
+
+  /**
+   * Generate the representations and apply a style before they are first drawn.
+   * @param {import('../lib/viewer/stylePresets.js').StylePreset} preset
+   * @param {boolean} all
+   * @param {StyleBackgroundMode} background
+   * @returns {Promise<string | void>}
+   */
+  async function applyStylePreset(preset, all = false, background = 'original') {
+    const active = structure
+    if (!active || autoGeneratingViews) return
+    const targets = all ? structures.filter((s) => s?.path && s.atoms?.length) : [active]
+    if (!targets.length) return
+    if (animPlaying) stopAnimPlayback()
+    autoGeneratingViews = true
+    const perfDone = perfStart('style-preset')
+    autoGeneratePhase = `Applying ${preset.name}…`
+    try {
+      await tick()
+      await afterNextPaint()
+      /** @type {Array<{ entry: import('../lib/visualizeStructures.js').StructureEntry, groups: import('../lib/viewer/autoGroups.js').AutoGroup[] }>} */
+      const prepared = []
+      for (const entry of targets) {
+        const cached = styleGroupCache.get(entry.atoms)
+        let groups
+        if (cached && cached.bonds === entry.bonds && cached.residues === entry.residues) {
+          groups = cached.groups
+        } else {
+          groups = []
+          let sliceStart = performance.now()
+          for (const group of autoGroupSteps(entry)) {
+            groups.push(group)
+            if (performance.now() - sliceStart < 20) continue
+            await afterNextPaint()
+            sliceStart = performance.now()
+          }
+          styleGroupCache.set(entry.atoms, {
+            bonds: entry.bonds,
+            residues: entry.residues,
+            groups
+          })
+        }
+        prepared.push({ entry, groups })
+      }
+
+      const live = prepared.filter(
+        ({ entry }) => findStructure(structures, entry.id)?.atoms === entry.atoms
+      )
+      if (!live.length) return
+
+      /** @type {View[]} */
+      const generated = []
+      let ligands = 0
+      const byEntry = live.map(({ entry, groups }) => {
+        const built = buildAutoViewsForStructure(
+          entry,
+          0,
+          groups.map((g) => ({ ...g }))
+        )
+        ligands += styleGeneratedViews(built, preset).ligands
+        generated.push(...built)
+        return { entry, built }
+      })
+
+      const ids = new Set(live.map(({ entry }) => entry.id))
+      const previous = {
+        views: [...views],
+        scene: serializeSceneSettings(),
+        pending: animPendingAuthoredViewIds ? [...animPendingAuthoredViewIds] : null,
+        activeTrack: animActiveTrack
+      }
+      const others = views.filter((v) => !ids.has(v.structureId))
+      views = [...others, ...generated]
+      styleUndo = [...styleUndo.slice(-19), previous]
+      applyStyleScene(sceneWithBackground(sceneForPreset(preset, previous.scene), background))
+      registerStyledAnimationViews(generated)
+      for (const { entry, built } of byEntry) addSecondaryStructureTo(entry, built)
+      await tick()
+      if (!camera) reframeCameraOnAtoms(collectVisibleViewAtoms(views))
+      logEvent('detail', 'view', `Applied ${preset.name} style`, `${generated.length} view(s)`)
+      if ((preset.id === 'glowing-ligands' || preset.id === 'glowing-skin') && ligands === 0) {
+        return all && live.length > 1
+          ? 'No small ligands were found in the loaded structures.'
+          : 'No small ligands were found in this structure.'
+      }
+    } catch (err) {
+      console.error(err)
+      logEvent('error', 'view', 'Applying style failed', String(err?.message ?? err))
+      return 'Could not apply this style. See the history log for details.'
+    } finally {
+      perfDone()
+      autoGeneratingViews = false
+      autoGeneratePhase = ''
+    }
+  }
+
+  function undoStyle() {
+    if (!styleUndo.length || autoGeneratingViews) return
+    if (animPlaying) stopAnimPlayback()
+    const previous = styleUndo[styleUndo.length - 1]
+    styleUndo = styleUndo.slice(0, -1)
+    views = [...previous.views]
+    applyStyleScene(previous.scene)
+    if (animateMode) {
+      registerStyledAnimationViews(previous.views)
+      if (animActiveTrack?.kind === 'view') animActiveTrack = previous.activeTrack
+    }
+    // Secondary structure may have arrived while these views were not shown.
+    for (const entry of structures) {
+      const ready = readyPolymerResidues.get(entry.atoms)
+      const own = views.filter((v) => v.structureId === entry.id && v._residueFetchDone)
+      if (!own.length) continue
+      if (ready?.length) {
+        for (const view of own) {
+          if (view.residues?.length) continue
+          const kept = residuesWithin(ready, view.atoms)
+          if (!kept.length) continue
+          view.residues = kept
+          if (view.colorScheme?.name === 'ss') {
+            view.colorScheme = { name: 'ss', resolver: ssScheme(kept, view.ssColors ?? {}) }
+          }
+        }
+      } else {
+        addSecondaryStructureTo(entry, own)
+      }
+    }
+    logEvent('detail', 'view', 'Undid style change')
+  }
+
+  /** @type {Array<{ id: string, atoms: any, length: number }> | null} */
+  let styleUndoStructures = null
+  $effect(() => {
+    const current = structures.map((s) => ({
+      id: s.id,
+      atoms: s.atoms,
+      length: s.atoms?.length ?? 0
+    }))
+    const before = styleUndoStructures
+    styleUndoStructures = current
+    if (
+      before &&
+      (before.length !== current.length ||
+        before.some(
+          (s, i) =>
+            s.id !== current[i].id ||
+            s.atoms !== current[i].atoms ||
+            s.length !== current[i].length
+        ))
+    ) {
+      untrack(() => {
+        styleUndo = []
+      })
+    }
+  })
 
   async function onFetchPDB() {
     const id = pdbId.trim().toUpperCase()
@@ -3921,7 +4208,8 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     ['ball-stick', 'Ball and stick'],
     ['vdw', 'VDW'],
     ['tube', 'Tube'],
-    ['points', 'Points']
+    ['points', 'Points'],
+    ['skin', 'Skin']
   ]
 
   let sequenceBarOpen = $state(false)
@@ -5412,6 +5700,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
         deserializeView(sid && sid !== v.structureId ? { ...v, structureId: sid } : v, ctx)
       )
     })
+    adoptSceneLightingForViews(views, viewpoint.scene)
     restoreVisibilityGroups(viewpoint.visibilityGroups)
     sceneRestoringPhase = 'Loading atom selections…'
     await refreshAnimationViewAtoms()
@@ -6447,7 +6736,8 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       repr === 'licorice' ||
       repr === 'cartoon' ||
       repr === 'tube' ||
-      repr === 'surface'
+      repr === 'surface' ||
+      repr === 'skin'
     if (xyz && atoms?.length && !usesPackedXyz) {
       const reuseKey = `draw:${cacheKey}`
       const prev = viewAtomsCache.get(reuseKey)
@@ -7861,13 +8151,18 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       // style edits interpolate from this beat, not from an older key on that row.
       // Structure-only focus does not touch representation keys.
       const stampViewHolds = writeAll || focus?.kind === 'camera'
-      const writeViews = stampViewHolds || focus?.kind === 'view'
+      const styleReplacement = animStyleReplacementPending && animPendingAuthoredViewIds !== null
+      const writeViews = stampViewHolds || focus?.kind === 'view' || styleReplacement
 
       let cameraTrack = { keys: [...(animProject.cameraTrack?.keys ?? [])] }
       let structureTracks = { ...(animProject.structureTracks ?? {}) }
       let viewKeyTracks = { ...(animProject.viewKeyTracks ?? {}) }
 
       const prevCam = previousChannelKey(cameraTrack.keys, time_s)
+      const sampledAtCapture =
+        !writeCamera && cameraTrack.keys.length
+          ? interpolateChannelsAtTime({ ...animProject, cameraTrack }, time_s)
+          : null
       // Labels and measurements live on the camera key. A representation or
       // structure capture still has to record them, or applying the frame
       // puts the previous overlays back and the new label disappears.
@@ -7887,11 +8182,21 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
             measurements: snap.measurements
           })
         }
-      } else if (overlaysChanged) {
+      } else if (
+        overlaysChanged ||
+        (sampledAtCapture?.scene && Object.keys(sampledAtCapture.scene).length
+          ? !scenesApproximatelyEqual(sampledAtCapture.scene, snap.scene)
+          : true)
+      ) {
+        // Scene changes are recorded whichever track is selected. Keep the
+        // camera animation as it is when only the scene changed.
         cameraTrack.keys = upsertChannelKey(cameraTrack.keys, {
           id: crypto.randomUUID(),
           time_s,
-          camera: snap.camera,
+          camera:
+            !overlaysChanged && sampledAtCapture?.camera && cameraTrack.keys.length
+              ? sampledAtCapture.camera
+              : snap.camera,
           cameraEasing: prevCam?.cameraEasing ?? DEFAULT_EASING_KIND,
           scene: snap.scene,
           viewport: snap.viewport,
@@ -7937,7 +8242,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       }
 
       if (writeViews) {
-        if (focus?.kind === 'view') {
+        if (focus?.kind === 'view' && !styleReplacement) {
           const vid = focus.viewId
           const sv = snap.views.find((v) => String(v.id) === vid)
           if (sv) {
@@ -8005,6 +8310,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       }
       syncProjectViewTracks(animProject)
       animPendingAuthoredViewIds = null
+      animStyleReplacementPending = false
       animProject = { ...animProject }
       await applyAnimFrameLive(animPlayhead)
       logEvent('info', 'view', 'Captured animation key', `${time_s.toFixed(2)}s`)
@@ -10005,7 +10311,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
             )}
             <ViewClipApply clip={view.clip} visible={isOwnerStructureVisible(view)}>
             {#each layers as layer (`${view.id}:${layer.key}`)}
-            <RepresentationLayer visible={layer.opacity > 0.001} fadesSoon={layers.length > 1}>
+            <RepresentationLayer visible={layer.opacity > 0.001} fadesSoon={layers.length > 1} material={view.material}>
             {#key coordsGeneration}
             {#if layer.type === 'ball-stick'}
               <BallStick
@@ -10153,6 +10459,32 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
                 highlightIndices={highlightIndicesForStructure(view.structureId, activeStructureId, glowHighlightIndices)}
                 opacity={layer.opacity}
               />
+            {:else if layer.type === 'skin'}
+              {#await loadSkinSurface() then skinFile}
+                <skinFile.default
+                  atoms={drawAtoms}
+                  xyz={drawXyz}
+                  xyzEpoch={drawEpoch}
+                  trajSmooth={clampTrajSmooth(view.trajSmooth)}
+                  trajSmoothRestoreH={trajSmoothRestoreHEnabled(view.trajSmoothRestoreH)}
+                  live={!animExporting && (trajScrubbing || trajPlaying || animPlaying)}
+                  residues={drawResidues}
+                  getColor={view.colorScheme.resolver}
+                  colorRevision={view._colorSchemeSig ?? ''}
+                  skinShrink={view.skinShrink ?? 0.5}
+                  skinSource={view.skinSource === 'backbone' ? 'backbone' : 'atoms'}
+                  metalness={view.material?.metalness ?? 0.08}
+                  roughness={view.material?.roughness ?? 0.52}
+                  emissiveIntensity={view.material?.emissiveIntensity ?? 0.0}
+                  glowBulb={isGlowingMaterial(view.material)}
+                  goodsell={isGoodsellMaterial(view.material)}
+                  outlinesEnabled={view.material?.outlinesEnabled ?? GOODSELL_MATERIAL_DEFAULTS.outlinesEnabled}
+                  outlineColor={view.material?.outlineColor ?? GOODSELL_MATERIAL_DEFAULTS.outlineColor}
+                  outlineWidth={view.material?.outlineWidth ?? GOODSELL_MATERIAL_DEFAULTS.outlineWidth}
+                  highlightIndices={highlightIndicesForStructure(view.structureId, activeStructureId, glowHighlightIndices)}
+                  opacity={layer.opacity}
+                />
+              {/await}
             {:else if layer.type === 'points'}
               <AtomPoints
                 atoms={drawAtoms}
@@ -10171,7 +10503,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
             {/key}
             </RepresentationLayer>
             {/each}
-            {#if isGlowingMaterial(view.material) && resolveGlowingMaterial(view.material).glowEmitLight !== false && (view.opacity ?? 1) > 0.001}
+            {#if isGlowingMaterial(view.material) && !view.material.glowPreset && resolveGlowingMaterial(view.material).glowEmitLight !== false && (view.opacity ?? 1) > 0.001}
               <AtomGlowLights
                 atoms={drawAtoms}
                 xyz={drawXyz}
@@ -10188,6 +10520,15 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
             {/if}
             </ViewClipApply>
           {/each}
+          {#if presetGlowViews.length}
+            <PresetGlowLights
+              views={presetGlowViews}
+              draw={viewDraw}
+              epoch={drawEpoch}
+              playing={trajPlaying || animPlaying}
+              trajectoryStructureId={trajStructure?.id ?? null}
+            />
+          {/if}
           {#if mutPreviewAtoms.length}
             <BallStick
               atoms={mutPreviewAtoms}
@@ -10233,6 +10574,24 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
                     renderOrder={8}
                     opacity={1}
                   />
+                {:else if _sv.representation.type === 'skin'}
+                  {#await loadSkinSurface() then skinFile}
+                    {@const _skinDraw = viewDraw(_sv)}
+                    <skinFile.default
+                      atoms={_svAtoms}
+                      xyz={_skinDraw.xyz}
+                      xyzEpoch={drawEpoch}
+                      residues={_sv.residues ?? []}
+                      getColor={_outlineGetColor}
+                      skinShrink={_sv.skinShrink ?? 0.5}
+                      skinSource={_sv.skinSource === 'backbone' ? 'backbone' : 'atoms'}
+                      metalness={0}
+                      roughness={0.6}
+                      renderOrder={8}
+                      opacity={0.65}
+                      expand={0.12}
+                    />
+                  {/await}
                 {:else if _sv.representation.type === 'points'}
                   <AtomPoints
                     atoms={_svAtoms}
@@ -10687,6 +11046,14 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
             'size-4 stroke-2 stroke-neutral-800 dark:stroke-white',
             !filePath || autoGeneratingViews
           )}
+          <StylePresetsMenu
+            disabled={!filePath || autoGeneratingViews}
+            structureCount={structures.length}
+            canUndo={styleUndo.length > 0}
+            onApply={applyStylePreset}
+            onCapture={captureCurrentStyle}
+            onUndo={undoStyle}
+          />
           {@render toolbarBtn(
             sequenceBarOpen ? 'Hide sequence' : 'Show sequence',
             () => (sequenceBarOpen = !sequenceBarOpen),

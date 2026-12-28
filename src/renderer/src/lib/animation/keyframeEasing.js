@@ -1,4 +1,5 @@
 import { DEFAULT_EASING_KIND } from './easing.js'
+import { normalizeSkinShrink, normalizeSkinSource } from '../viewer/skinSettings.js'
 
 /**
  * @param {number} a
@@ -334,6 +335,17 @@ export function viewsApproximatelyEqual(a, b) {
     }
   }
   if ((a.representation?.type ?? '') !== (b.representation?.type ?? '')) return false
+  if (
+    !numsClose(
+      normalizeSkinShrink(a.skinShrink),
+      normalizeSkinShrink(b.skinShrink),
+      1e-3,
+      1e-4
+    )
+  ) {
+    return false
+  }
+  if (normalizeSkinSource(a.skinSource) !== normalizeSkinSource(b.skinSource)) return false
   if ((a.selection ?? '') !== (b.selection ?? '')) return false
   if ((a.baseSelection ?? '') !== (b.baseSelection ?? '')) return false
   const ca = a.colorScheme ?? {}

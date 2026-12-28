@@ -191,7 +191,7 @@ test('CPK to uniform blends each atom instead of snapping the scheme', () => {
   assert.match(String(live._colorSchemeSig), /:0\.5000$/)
 })
 
-test('material sliders lerp from preset defaults and shader family steps at the destination', () => {
+test('material sliders lerp from preset defaults and shader family steps at the midpoint', () => {
   const shiny = interpolateView(
     styleView({ material: { preset: 'Default' } }),
     styleView({ material: { preset: 'Shiny' } }),
@@ -201,14 +201,19 @@ test('material sliders lerp from preset defaults and shader family steps at the 
   assert.ok(Math.abs(shiny.material.roughness - (0.48 + 0.1) / 2) < 1e-6)
   assert.equal(shiny.material.preset, 'Shiny')
 
+  const goodsellBefore = interpolateView(
+    styleView({ material: { preset: 'Default' } }),
+    styleView({ material: { preset: 'Goodsell' } }),
+    0.49
+  )
+  assert.equal(goodsellBefore.material.preset, 'Default')
   const goodsellMid = interpolateView(
     styleView({ material: { preset: 'Default' } }),
     styleView({ material: { preset: 'Goodsell' } }),
     0.5
   )
-  assert.equal(goodsellMid.material.preset, 'Default')
-  assert.ok(Math.abs(goodsellMid.material.roughness - (0.48 + 1) / 2) < 1e-6)
-  assert.ok(Math.abs(goodsellMid.material.outlineWidth - 0.06) < 1e-6)
+  assert.equal(goodsellMid.material.preset, 'Goodsell')
+  assert.equal(goodsellMid.material.outlineWidth, 0.12)
   const goodsellEnd = interpolateView(
     styleView({ material: { preset: 'Default' } }),
     styleView({ material: { preset: 'Goodsell' } }),

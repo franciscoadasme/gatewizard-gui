@@ -2,7 +2,8 @@
  * Saves / restores global scene lighting when Goodsell views request flat lighting.
  * In-memory only — does not write localStorage (defaults are owned by Settings).
  */
-import { viewerSettings } from './viewerSettings.svelte.js'
+import { DEFAULT_VIEWER_SETTINGS, viewerSettings } from './viewerSettings.svelte.js'
+import { isGoodsellMaterial } from './colorSchemes.js'
 
 /** Whether flat Goodsell lighting is currently applied to the scene. */
 export const goodsellLightingState = $state({ active: false })
@@ -64,6 +65,52 @@ function restoreLighting() {
     color: l.color || '#ffffff'
   }))
   savedLightingSnapshot = null
+}
+
+/**
+ * A preset, saved view or keyframe set the lighting itself. Keep that lighting
+ * and record whether it belongs to Goodsell views.
+ * @param {boolean} active
+ */
+export function adoptExplicitSceneLighting(active) {
+  if (active) {
+    if (!savedLightingSnapshot) {
+      savedLightingSnapshot = {
+        ambientIntensity: DEFAULT_VIEWER_SETTINGS.ambientIntensity,
+        ambientColor: DEFAULT_VIEWER_SETTINGS.ambientColor,
+        hemisphereIntensity: DEFAULT_VIEWER_SETTINGS.hemisphereIntensity,
+        hemisphereSky: DEFAULT_VIEWER_SETTINGS.hemisphereSky,
+        hemisphereGround: DEFAULT_VIEWER_SETTINGS.hemisphereGround,
+        lightMode: DEFAULT_VIEWER_SETTINGS.lightMode,
+        directionalLights: DEFAULT_VIEWER_SETTINGS.directionalLights.map((l) => ({
+          enabled: l.enabled,
+          position: /** @type {[number, number, number]} */ ([...l.position]),
+          intensity: l.intensity,
+          color: l.color
+        }))
+      }
+    }
+  } else {
+    savedLightingSnapshot = null
+  }
+  if (goodsellLightingState.active !== active) goodsellLightingState.active = active
+}
+
+/**
+ * @param {any[]} views
+ * @param {Record<string, unknown> | null | undefined} scene
+ */
+export function adoptSceneLightingForViews(views, scene) {
+  if (!scene || !Object.keys(scene).length) return
+  adoptExplicitSceneLighting(
+    views.some(
+      (v) =>
+        v &&
+        v.visible !== false &&
+        isGoodsellMaterial(v.material) &&
+        v.material.useGoodsellLighting !== false
+    )
+  )
 }
 
 /** @param {boolean} active */

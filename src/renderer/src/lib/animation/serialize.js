@@ -7,6 +7,7 @@ import { defaultFadeSettings, normalizeFadeSettings } from './fade.js'
 import { effectiveViewSelection } from '../viewer/viewSelection.js'
 import { atomsForOverlayRecord } from './overlayAtoms.js'
 import { normalizeClip } from '../viewer/viewClip.js'
+import { normalizeSkinShrink, normalizeSkinSource } from '../viewer/skinSettings.js'
 
 /** @param {Record<string, unknown> | null | undefined} material */
 export function cloneMaterial(material) {
@@ -265,6 +266,8 @@ export function serializeView(view) {
     bondColor: String(view.bondColor ?? '#b8b8bc'),
     surfaceInflate,
     surfaceSource: view.surfaceSource === 'backbone' ? 'backbone' : 'atoms',
+    skinShrink: normalizeSkinShrink(view.skinShrink),
+    skinSource: normalizeSkinSource(view.skinSource),
     surfaceSubdivision: Math.max(
       0,
       Math.min(8, Number(view.surfaceSubdivision ?? 0) || 0)
@@ -348,6 +351,8 @@ export function mergeSerializedViewInto(live, data) {
       : 0.25
   )
   assignIf(live, 'surfaceSource', data.surfaceSource === 'backbone' ? 'backbone' : 'atoms')
+  assignIf(live, 'skinShrink', normalizeSkinShrink(data.skinShrink))
+  assignIf(live, 'skinSource', normalizeSkinSource(data.skinSource))
   assignIf(
     live,
     'surfaceSubdivision',
@@ -482,6 +487,8 @@ export function deserializeView(data, structureCtx) {
         ? Math.max(0, Math.min(1, data.surfaceInflate))
         : 0.25,
     surfaceSource: data.surfaceSource === 'backbone' ? 'backbone' : 'atoms',
+    skinShrink: normalizeSkinShrink(data.skinShrink),
+    skinSource: normalizeSkinSource(data.skinSource),
     surfaceSubdivision: Math.max(
       0,
       Math.min(8, Number(data.surfaceSubdivision ?? 0) || 0)

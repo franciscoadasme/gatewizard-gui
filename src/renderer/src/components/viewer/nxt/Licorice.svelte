@@ -3,7 +3,6 @@
   import {
     Color,
     InstancedBufferAttribute,
-    MeshBasicMaterial,
     MeshStandardMaterial,
     MeshToonMaterial,
     Quaternion,
@@ -12,7 +11,10 @@
   import { untrack } from 'svelte'
   import { appSettings } from '../../../lib/appSettings.svelte.js'
   import { defaultColorScheme } from '../../../lib/colorSchemes.js'
-  import { getToonGradientMap } from '../../../lib/viewer/goodsellMaterial.js'
+  import {
+    createInstancedOutlineMaterial,
+    getToonGradientMap
+  } from '../../../lib/viewer/goodsellMaterial.js'
   import { applyGlowMaterial } from '../../../lib/viewer/glowMaterial.js'
   import { applySplitBondColors } from '../../../lib/viewer/splitBondMaterial.js'
   import {
@@ -187,7 +189,7 @@
       count > 0 ? createSpheres(createMaterial(), count, { exact, segments, renderOrder: 2 }) : null
 
     const showOutlines = goodsell && outlinesEnabled && outlineWidth > 0
-    const outlineMaterial = () => new MeshBasicMaterial({ color: outlineColor })
+    const outlineMaterial = () => createInstancedOutlineMaterial(outlineColor)
     /** @param {number} count */
     const jointOutlines = (count) =>
       showOutlines && count > 0
@@ -326,9 +328,7 @@
   $effect(() => {
     if (!meshes) return
     const { sticks, ends, branches, bends, stickOutline, endOutline, branchOutline } = meshes
-    setOpacity([sticks, ends, branches, bends], opacity)
-    // Outlines stay behind the sticks they belong to.
-    setOpacity([stickOutline, endOutline, branchOutline], opacity, { depthWrite: false })
+    setOpacity([sticks, ends, branches, bends, stickOutline, endOutline, branchOutline], opacity)
     invalidate()
   })
 </script>

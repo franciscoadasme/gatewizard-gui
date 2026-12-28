@@ -1,4 +1,5 @@
 import { applyCameraPose } from './cameraPose.js'
+import { adoptSceneLightingForViews } from '../goodsellSceneLighting.svelte.js'
 import { mainViewerFramingAnchor } from '../../components/viewer/CameraRig.svelte'
 import { interpolateAtTime } from './interpolate.js'
 import {
@@ -218,6 +219,7 @@ export function applyAnimationAtTime(projectOrKeyframes, time_s, ctx, viewTracks
   } else {
     applyViewsFromAnimation(project.keyframes ?? [], time_s, ctx, state, tracks)
   }
+  adoptSceneLightingForViews(ctx.getViews(), state.scene)
 
   if (ctx.setCoordOverlays) {
     // Always call (including {}) so empty samples restore the base pose.

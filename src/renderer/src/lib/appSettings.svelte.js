@@ -26,7 +26,8 @@ export const TRAJ_STREAM_CACHE_MIB_DEFAULT = 512
  *   uiScale: number,
  *   trajLoadAllGib: number,
  *   trajStreamCacheMib: number,
- *   exactShapes: boolean
+ *   exactShapes: boolean,
+ *   stylePresets: import('./viewer/stylePresets.js').StylePreset[]
  * }} AppSettings */
 
 /** @type {AppSettings} */
@@ -38,7 +39,29 @@ export const DEFAULT_APP_SETTINGS = {
   uiScale: 1.1,
   trajLoadAllGib: TRAJ_LOAD_ALL_GIB_DEFAULT,
   trajStreamCacheMib: TRAJ_STREAM_CACHE_MIB_DEFAULT,
-  exactShapes: true
+  exactShapes: true,
+  stylePresets: []
+}
+
+/** @param {unknown} raw @returns {import('./viewer/stylePresets.js').StylePreset[]} */
+function normalizeStylePresets(raw) {
+  if (!Array.isArray(raw)) return []
+  return raw
+    .filter(
+      (p) =>
+        p &&
+        typeof p === 'object' &&
+        typeof p.id === 'string' &&
+        typeof p.name === 'string' &&
+        p.name.trim() &&
+        p.groups &&
+        typeof p.groups === 'object'
+    )
+    .map((p) => ({
+      ...p,
+      custom: true,
+      description: typeof p.description === 'string' ? p.description : 'Saved style.'
+    }))
 }
 
 /**
@@ -106,7 +129,8 @@ function normalizeLoaded(raw) {
         ? clampTrajStreamCacheMib(o.trajStreamCacheMib)
         : DEFAULT_APP_SETTINGS.trajStreamCacheMib,
     exactShapes:
-      typeof o.exactShapes === 'boolean' ? o.exactShapes : DEFAULT_APP_SETTINGS.exactShapes
+      typeof o.exactShapes === 'boolean' ? o.exactShapes : DEFAULT_APP_SETTINGS.exactShapes,
+    stylePresets: normalizeStylePresets(o.stylePresets)
   }
 }
 
@@ -125,7 +149,8 @@ export function persistAppSettings() {
         uiScale: clampUiScale(appSettings.uiScale),
         trajLoadAllGib: clampTrajLoadAllGib(appSettings.trajLoadAllGib),
         trajStreamCacheMib: clampTrajStreamCacheMib(appSettings.trajStreamCacheMib),
-        exactShapes: appSettings.exactShapes
+        exactShapes: appSettings.exactShapes,
+        stylePresets: appSettings.stylePresets
       })
     )
   } catch {

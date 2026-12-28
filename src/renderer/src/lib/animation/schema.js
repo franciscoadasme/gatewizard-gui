@@ -3,6 +3,7 @@
 import { reconcileViewTracks } from './tracks.js'
 import { DEFAULT_EASING_KIND, normalizeBezier, normalizeEasingKind } from './easing.js'
 import { normalizeFadeSettings } from './fade.js'
+import { normalizeSkinShrink, normalizeSkinSource } from '../viewer/skinSettings.js'
 import { DEFAULT_ANIMATION_EXPORT_FORMAT, coerceExportFormat } from './exportFormats.js'
 import { normalizeStructuresMeta } from '../visualizeStructures.js'
 import { normalizeVisibilityGroups } from '../visualizeGroups.js'
@@ -119,6 +120,8 @@ import {
  * @property {string} [bondColor]
  * @property {number} [surfaceInflate]
  * @property {'atoms' | 'backbone'} [surfaceSource]
+ * @property {number} [skinShrink]
+ * @property {'atoms' | 'backbone'} [skinSource]
  * @property {number} [surfaceSubdivision]
  * @property {number} [trajSmooth]
  * @property {boolean} [trajSmoothRestoreH] After Traj smooth, place hydrogens on smoothed parents
@@ -832,6 +835,8 @@ export function serializeAnimationProject(project, structure) {
         bondColor: v.bondColor,
         surfaceInflate: v.surfaceInflate,
         surfaceSource: v.surfaceSource,
+        skinShrink: normalizeSkinShrink(v.skinShrink),
+        skinSource: normalizeSkinSource(v.skinSource),
         surfaceSubdivision: v.surfaceSubdivision,
         trajSmooth: v.trajSmooth,
         trajSmoothRestoreH: v.trajSmoothRestoreH !== false,

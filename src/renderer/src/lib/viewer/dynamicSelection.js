@@ -193,6 +193,21 @@ const NUCLEIC_RESNAMES = new Set([
 ])
 
 /**
+ * Molecular group of a residue name, for style presets.
+ * @param {unknown} name
+ * @returns {'protein' | 'nucleic' | 'water' | 'lipid' | 'ion' | 'ligand'}
+ */
+export function residueStyleGroup(name) {
+  const rn = String(name || '').toUpperCase().trim()
+  if (PROTEIN_RESNAMES.has(rn)) return 'protein'
+  if (NUCLEIC_RESNAMES.has(rn)) return 'nucleic'
+  if (WATER_RESNAMES.has(rn)) return 'water'
+  if (isIonResname(rn)) return 'ion'
+  if (LIPID_RESNAMES.has(rn)) return 'lipid'
+  return 'ligand'
+}
+
+/**
  * @param {unknown} sel
  */
 export function selectionUsesCoordinates(sel) {
