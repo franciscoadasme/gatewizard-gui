@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Citation:** the README and `CITATION.cff` cite the published paper, [https://doi.org/10.1021/acs.jcim.6c03857](https://doi.org/10.1021/acs.jcim.6c03857).
+
 ## [1.0.17] - 2026-12-28
 
 ### Added

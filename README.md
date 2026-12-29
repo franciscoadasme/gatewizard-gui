@@ -5,7 +5,7 @@ Desktop application for membrane protein preparation, system building, equilibra
 
 **This repository is the GUI only.** The app installs the **[GateWizard API](https://github.com/maurobedoya/gatewizard)** into an embedded Python environment. You can use the API alone from Python without this app.
 
-📖 [Documentation](https://maurobedoya.github.io/gatewizard/) · [User guide](https://maurobedoya.github.io/gatewizard/user-guide/) · [Manual (PDF)](https://github.com/maurobedoya/gatewizard/raw/main/docs/manual/GateWizard-manual.pdf) · 💬 [Discussions](https://github.com/maurobedoya/gatewizard/discussions) (label `gui` or `gui:installation`)
+📖 [Documentation](https://maurobedoya.github.io/gatewizard/) · [User guide](https://maurobedoya.github.io/gatewizard/user-guide/) · [Manual (PDF)](https://github.com/maurobedoya/gatewizard/raw/main/docs/manual/GateWizard-manual.pdf) · [Paper](https://doi.org/10.1021/acs.jcim.6c03857) · 💬 [Discussions](https://github.com/maurobedoya/gatewizard/discussions) (label `gui` or `gui:installation`)
 
 [<img src="./resources/readme/main_viewer.png" width="600" alt="GateWizard desktop application" align="left" />](./resources/readme/main_viewer.png)
 
@@ -85,7 +85,7 @@ New to the project? Read the [welcome post](https://github.com/maurobedoya/gatew
 If you use GateWizard in your research, please cite:
 
 - **Software:** [https://doi.org/10.5281/zenodo.18264074](https://doi.org/10.5281/zenodo.18264074)
-- **Publication:** to be added
+- **Publication:** González-Villagra, C.; Adasme-Carreño, F.; González-Reyes, M. F.; Riedelsberger, J.; Bedoya, M. GateWizard: An Open-Source Application for Automated Preparation and Analysis of Membrane Protein Molecular Dynamics Simulations. *J. Chem. Inf. Model.* **2026**. [https://doi.org/10.1021/acs.jcim.6c03857](https://doi.org/10.1021/acs.jcim.6c03857)
 
 ## License
 
