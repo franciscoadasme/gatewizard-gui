@@ -47,6 +47,12 @@ const api = {
   listSshIdentityFiles: () => ipcRenderer.invoke('ssh:listIdentityFiles'),
 
   getLaunchCwd: () => ipcRenderer.invoke('app:launchCwd'),
+  cliReady: () => ipcRenderer.invoke('cli:ready'),
+  onCliLoad: (callback) => {
+    const listener = (_event, data) => callback(data)
+    ipcRenderer.on('cli:load', listener)
+    return () => ipcRenderer.removeListener('cli:load', listener)
+  },
   isWindowFocused: () => ipcRenderer.invoke('window:isFocused'),
   captureWindowImage: () => ipcRenderer.invoke('window:capturePage'),
   getSystemMemoryInfo: () => ipcRenderer.invoke('system:memoryInfo'),

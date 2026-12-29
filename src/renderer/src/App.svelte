@@ -31,6 +31,7 @@
   } from './lib/pageStatus.svelte.js'
   import { formatSystemRam } from './lib/systemRam.js'
   import { projectStatusPollMs, projectStatusTasksEqual } from './lib/projectStatusPoll.js'
+  import { deliverCliLoad } from './lib/cliLoad.js'
 
   const windowIcon = $derived(getAppWindowIconUrl(themeState.current))
   const wordmark = $derived(getWordmarkUrl(themeState.current))
@@ -406,6 +407,16 @@
       const page = typeof data?.sourcePage === 'string' ? data.sourcePage : ''
       if (page) loadPage(page)
     })
+    const removeCliLoadListener = window.api?.onCliLoad?.((data) => {
+      if (currentId !== 'visualize') {
+        currentId = 'visualize'
+        if (typeof history !== 'undefined') {
+          history.replaceState(null, '', '#visualize')
+        }
+      }
+      deliverCliLoad(data)
+    })
+    void window.api?.cliReady?.()
 
     void runStartupUpdateCheck()
     void pollSystemRam()
@@ -415,6 +426,7 @@
       removeBoundsListener?.()
       restoreAlert()
       removeOpenPageListener?.()
+      removeCliLoadListener?.()
       clearRamPoll()
     }
   })

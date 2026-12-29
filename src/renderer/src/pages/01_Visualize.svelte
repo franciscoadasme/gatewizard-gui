@@ -75,6 +75,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
   } from '../lib/viewer/dynamicSelection.js'
   import { Color } from 'three'
   import { onDestroy, tick, untrack } from 'svelte'
+  import { setCliLoadHandler } from '../lib/cliLoad.js'
 
   /** Reused Color instance for edit mode selection outline. */
   const OUTLINE_COLOR = new Color(0xffdd00) // yellow → BackSide outline for selected group
@@ -2156,6 +2157,17 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     trajXyzEpoch += 1
   }
 
+  /**
+   * @param {{ firstFrame?: number | null, lastFrame?: number | null } | null | undefined} traj
+   */
+  function trajFrameWindow(traj) {
+    /** @type {{ first_frame?: number, last_frame?: number }} */
+    const out = {}
+    if (traj && traj.firstFrame != null) out.first_frame = traj.firstFrame
+    if (traj && traj.lastFrame != null) out.last_frame = traj.lastFrame
+    return out
+  }
+
   function bindTrajCache(entry) {
     const traj = entry?.trajectory
     if (!traj?.files?.length) {
@@ -2202,6 +2214,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
             topology_path: topology,
             trajectory_paths: paths,
             file_strides: strides,
+            ...trajFrameWindow(traj),
             frame: start,
             count
           })
@@ -2217,6 +2230,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
           topology_path: topology,
           trajectory_paths: paths,
           file_strides: strides,
+          ...trajFrameWindow(traj),
           frame: start,
           count
         })
@@ -2255,6 +2269,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       topology_path: entry.topologyPath || traj?.files[0]?.path,
       trajectory_paths: (traj?.files || []).map((f) => f.path),
       file_strides: fileStridesFromFiles(traj?.files),
+      ...trajFrameWindow(traj),
       cache_dir: workingDir || null
     }
   }
@@ -2662,6 +2677,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
         topology_path: topology,
         trajectory_paths: entry.trajectory.files.map((f) => f.path),
         file_strides: strides,
+        ...trajFrameWindow(entry.trajectory),
         selection: trajAlign.selection,
         reference_frame: trajAlign.referenceFrame,
         cache_dir: workingDir || null,
@@ -2737,15 +2753,20 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
   /**
    * @param {string} topologyPathIn
    * @param {Array<{ path: string, stride: number }>} files
-   * @param {{ logicalFrame?: number, id?: string, label?: string, alignment?: object | null, box?: [number, number, number] | null }} [opts]
+   * @param {{ logicalFrame?: number, id?: string, label?: string, alignment?: object | null, box?: [number, number, number] | null, firstFrame?: number | null, lastFrame?: number | null }} [opts]
    */
   async function loadTrajectoryEntry(topologyPathIn, files, opts = {}) {
     const trajectory_paths = files.map((f) => f.path)
     const file_strides = fileStridesFromFiles(files)
+    const frameWindow = trajFrameWindow({
+      firstFrame: opts.firstFrame ?? null,
+      lastFrame: opts.lastFrame ?? null
+    })
     const info = await getTrajectoryInfo({
       topology_path: topologyPathIn,
       trajectory_paths,
-      file_strides
+      file_strides,
+      ...frameWindow
     })
     if (!info.logical_frame_count) {
       throw new Error('Trajectory has no frames after stride')
@@ -2768,6 +2789,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
         topology_path: topologyPathIn,
         trajectory_paths,
         file_strides,
+        ...frameWindow,
         frame: 0,
         full: true,
         needs_bonds: true,
@@ -2782,6 +2804,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       topology_path: topologyPathIn,
       trajectory_paths,
       file_strides,
+      ...frameWindow,
       frame: 0
     })
     applyXyzFloat32ToAtoms(raw.atoms, xyzColumnarToFloat32(frame0))
@@ -2798,6 +2821,8 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       logicalFrame,
       logicalFrameCount: info.logical_frame_count,
       rawFrameCounts: info.files.map((f) => f.n_frames),
+      firstFrame: opts.firstFrame ?? info.first_frame ?? null,
+      lastFrame: opts.lastFrame ?? info.last_frame ?? null,
       box: info.box ?? opts.box,
       alignment: opts.alignment
     })
@@ -2970,10 +2995,11 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
 
   /**
    * @param {string} path
-   * @param {{ useCompanionTopology?: boolean }} [opts]
+   * @param {{ useCompanionTopology?: boolean, models?: 'pick' | 'all' | 'first' }} [opts]
    */
   async function openOnePath(path, opts = {}) {
     const useCompanionTopology = opts.useCompanionTopology !== false
+    const models = opts.models === 'all' || opts.models === 'first' ? opts.models : 'pick'
     // Maestro / large SDF inspect can take seconds — show the picker in a loading
     // state immediately so the UI does not look frozen before the list appears.
     const maestro = isMaestroPath(path)
@@ -3005,7 +3031,14 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       (isMaestroPath(path) && entries.length >= 1) ||
       (info?.kind === 'chem_mols' && entries.length > 1)
     if (info && isMulti) {
-      const indices = await showEntryPicker(path, entries)
+      const indices =
+        models === 'all'
+          ? entries.map((entry) => entry.index)
+          : models === 'first'
+            ? entries.length
+              ? [entries[0].index]
+              : []
+            : await showEntryPicker(path, entries)
       if (!indices || !indices.length) return
       // Show the loading overlay immediately — Maestro import can take many
       // seconds before batchAppendImported starts (users otherwise re-open the file).
@@ -3421,6 +3454,108 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
       }
       loadingPDB = false
       loadingPhase = ''
+    }
+  }
+
+  /** @type {Promise<void>} */
+  let cliLoadChain = Promise.resolve()
+
+  /**
+   * Load files requested on the command line. Molecules append; a trajectory
+   * replaces the previous trajectory and leaves static molecules in place.
+   * @param {{
+   *   replace?: boolean,
+   *   useCompanionTopology?: boolean,
+   *   models?: 'pick' | 'all' | 'first',
+   *   missing?: string[],
+   *   molecules?: Array<{ path: string, topology?: string | null, pdbId?: boolean }>,
+   *   trajectory?: {
+   *     topology: string,
+   *     files: Array<{ path: string, stride: number }>,
+   *     first?: number | null,
+   *     last?: number | null
+   *   } | null
+   * }} request
+   */
+  function applyCliRequest(request) {
+    cliLoadChain = cliLoadChain.then(() => applyCliRequestNow(request)).catch((ex) => {
+      alert(ex instanceof Error ? ex.message : String(ex))
+    })
+    return cliLoadChain
+  }
+
+  /**
+   * @param {{
+   *   replace?: boolean,
+   *   useCompanionTopology?: boolean,
+   *   models?: 'pick' | 'all' | 'first',
+   *   missing?: string[],
+   *   molecules?: Array<{ path: string, topology?: string | null, pdbId?: boolean }>,
+   *   trajectory?: {
+   *     topology: string,
+   *     files: Array<{ path: string, stride: number }>,
+   *     first?: number | null,
+   *     last?: number | null
+   *   } | null,
+   *   view?: string | null,
+   *   animation?: string | null
+   * }} request
+   */
+  async function applyCliRequestNow(request) {
+    const missing = Array.isArray(request?.missing) ? request.missing : []
+    if (missing.length) {
+      alert(`File not found:\n${missing.join('\n')}`)
+    }
+    if (request?.replace) clearWorkspace()
+    const useCompanionTopology = request?.useCompanionTopology !== false
+    const models = request?.models === 'all' || request?.models === 'first' ? request.models : 'pick'
+    const failures = []
+    for (const mol of request?.molecules ?? []) {
+      const path = String(mol?.path || '')
+      if (!path) continue
+      if (missing.includes(path)) continue
+      try {
+        if (mol.topology) {
+          const entry = await appendStructure(path, {
+            topology: mol.topology,
+            useCompanionTopology
+          })
+          if (!entry) failures.push(path)
+        } else if (mol.pdbId) {
+          const entry = await appendStructure(path, { topology: null })
+          if (!entry) failures.push(path)
+        } else {
+          await openOnePath(path, { useCompanionTopology, models })
+        }
+      } catch (ex) {
+        failures.push(`${path}: ${ex instanceof Error ? ex.message : String(ex)}`)
+      }
+    }
+    const traj = request?.trajectory
+    if (traj?.topology && Array.isArray(traj.files) && traj.files.length) {
+      const blocked = [traj.topology, ...traj.files.map((f) => f.path)].filter((p) =>
+        missing.includes(p)
+      )
+      if (blocked.length) {
+        failures.push(`Trajectory skipped, missing: ${blocked.join(', ')}`)
+      } else {
+        try {
+          await openTrajectory(traj.topology, traj.files, {
+            firstFrame: traj.first ?? null,
+            lastFrame: traj.last ?? null
+          })
+        } catch (ex) {
+          failures.push(ex instanceof Error ? ex.message : String(ex))
+        }
+      }
+    }
+    if (failures.length) alert(failures.join('\n'))
+    const viewPath = typeof request?.view === 'string' ? request.view : ''
+    const animationPath = typeof request?.animation === 'string' ? request.animation : ''
+    if (viewPath && !missing.includes(viewPath)) {
+      await loadViewpointFile(viewPath)
+    } else if (animationPath && !missing.includes(animationPath)) {
+      await loadAnimationFile(animationPath)
     }
   }
 
@@ -4986,7 +5121,10 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
     })
   }
 
+  setCliLoadHandler((request) => applyCliRequest(request))
+
   onDestroy(() => {
+    setCliLoadHandler(null)
     if (hoverFrame) cancelAnimationFrame(hoverFrame)
   })
 
@@ -5882,6 +6020,7 @@ import { atomsForTickedPoses, bondJoinsOnePose, poseLetterByAtom } from '../lib/
           topology_path: topologyPath || filePath,
           trajectory_paths: traj.files.map((file) => file.path),
           file_strides: fileStridesFromFiles(traj.files),
+          ...trajFrameWindow(traj),
           frame,
           dest: r.filePath
         })

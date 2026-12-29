@@ -8,6 +8,14 @@ import { resolveWritableDir, sidecarFsCandidates, sidecarReadCandidates } from '
 import { readSystemMemoryKbAsync } from './systemMemory.js'
 import { collectInstallFootprint } from './install-footprint.js'
 import { resolveLaunchCwd } from './launch-cwd.js'
+import { cliRequestHasLoad, parseCliArgs } from './cli-args.js'
+import {
+  cliServerIsLive,
+  cliSocketPath,
+  forwardCliRequest,
+  forwardCliRequestWithRetry,
+  startCliServerOrBusy
+} from './cli-handoff.js'
 
 /** Directory of the console that started the app. Captured before later cwd changes. */
 const LAUNCH_CWD = (() => {
@@ -20,6 +28,99 @@ const LAUNCH_CWD = (() => {
     return ''
   }
 })()
+
+function readGuiVersionForCli() {
+  try {
+    const pkg = JSON.parse(readFileSync(join(__dirname, '../../package.json'), 'utf8'))
+    return String(pkg.version || '')
+  } catch {
+    return ''
+  }
+}
+
+function cliCommandName() {
+  const base = path.basename(process.execPath || '')
+  if (base && !/^electron/i.test(base)) return base.replace(/\.bin$/i, '')
+  return 'gatewizard-gui'
+}
+
+const CLI_VERSION = readGuiVersionForCli()
+const initialCli = parseCliArgs({
+  argv: process.argv,
+  cwd: LAUNCH_CWD || process.cwd(),
+  defaultApp: Boolean(process.defaultApp),
+  version: CLI_VERSION,
+  commandName: cliCommandName()
+})
+if (initialCli.help) {
+  process.stdout.write(initialCli.helpText)
+  process.exit(0)
+}
+if (initialCli.version) {
+  process.stdout.write(`${initialCli.versionText}\n`)
+  process.exit(0)
+}
+if (initialCli.error) {
+  process.stderr.write(`${initialCli.error}\n\n${initialCli.helpText}`)
+  process.exit(1)
+}
+
+/** @type {import('./cli-args.js').CliRequest[]} */
+const pendingCliLoads = []
+let cliRendererReady = false
+let cliBackendReady = false
+/** @type {import('net').Server | null} */
+let cliServer = null
+let lastCliKey = ''
+let lastCliAt = 0
+
+/**
+ * @param {string[]} argv
+ * @param {string} cwd
+ * @param {boolean} defaultApp
+ */
+function enqueueCliArgv(argv, cwd, defaultApp) {
+  const req = parseCliArgs({
+    argv,
+    cwd: cwd || LAUNCH_CWD || process.cwd(),
+    defaultApp,
+    version: CLI_VERSION,
+    commandName: cliCommandName()
+  })
+  if (req.help || req.version) return
+  if (req.error) {
+    writeStdioSafe(process.stderr, `${req.error}\n`)
+    return
+  }
+  for (const missing of req.missing) {
+    writeStdioSafe(process.stderr, `File not found: ${missing}\n`)
+  }
+  const key = JSON.stringify({ argv, cwd })
+  const now = Date.now()
+  if (key === lastCliKey && now - lastCliAt < 1500) return
+  lastCliKey = key
+  lastCliAt = now
+  focusMainWindowForCli()
+  if (!cliRequestHasLoad(req) && !req.replace) return
+  pendingCliLoads.push(req)
+  flushCliLoads()
+}
+
+function focusMainWindowForCli() {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+}
+
+function flushCliLoads() {
+  if (!cliRendererReady || !cliBackendReady) return
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  while (pendingCliLoads.length) {
+    const req = pendingCliLoads.shift()
+    mainWindow.webContents.send('cli:load', req)
+  }
+}
 
 /**
  * Prefer an existing directory for native file dialogs.
@@ -936,11 +1037,9 @@ const gotTheLock = (() => {
 if (!gotTheLock) {
   app.exit(0)
 } else if (!isRunningUnderWsl()) {
-  app.on('second-instance', () => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      if (mainWindow.isMinimized()) mainWindow.restore()
-      mainWindow.focus()
-    }
+  app.on('second-instance', (_event, commandLine, workingDirectory) => {
+    const argv = Array.isArray(commandLine) ? commandLine : process.argv
+    enqueueCliArgv(argv, workingDirectory || LAUNCH_CWD || process.cwd(), false)
   })
 }
 
@@ -1246,6 +1345,65 @@ function createWindow() {
 // initialization and is ready to create browser windows.
 // Some APIs can only be used after this event occurs.
 app.whenReady().then(async () => {
+  if (!gotTheLock) return
+
+  const cliSock = cliSocketPath()
+  const handoff = process.env.GATEWIZARD_CLI_HANDOFF === '1'
+  const sockPresent = process.platform !== 'win32' && existsSync(cliSock)
+  if (handoff || sockPresent || (await cliServerIsLive(cliSock))) {
+    const payload = {
+      type: 'load',
+      argv: process.argv,
+      cwd: LAUNCH_CWD || process.cwd(),
+      defaultApp: Boolean(process.defaultApp)
+    }
+    const forwarded = handoff
+      ? await forwardCliRequestWithRetry(cliSock, payload, { attempts: 40, delayMs: 250 })
+      : await forwardCliRequest(cliSock, payload, { timeoutMs: 800 })
+    if (forwarded) {
+      app.exit(0)
+      return
+    }
+    if (handoff) {
+      writeStdioSafe(
+        process.stderr,
+        'GateWizard is open, but the new files could not be sent to that window.\n'
+      )
+      app.exit(1)
+      return
+    }
+  }
+
+  cliServer = await startCliServerOrBusy(cliSock, (payload) => {
+    if (!payload || payload.type === 'ping') return
+    const argv = Array.isArray(payload.argv) ? payload.argv.map(String) : []
+    const cwd = typeof payload.cwd === 'string' ? payload.cwd : LAUNCH_CWD || process.cwd()
+    enqueueCliArgv(argv, cwd, Boolean(payload.defaultApp))
+  })
+  if (!cliServer) {
+    const forwarded = await forwardCliRequestWithRetry(
+      cliSock,
+      {
+        type: 'load',
+        argv: process.argv,
+        cwd: LAUNCH_CWD || process.cwd(),
+        defaultApp: Boolean(process.defaultApp)
+      },
+      { attempts: 20, delayMs: 250 }
+    )
+    if (forwarded) {
+      app.exit(0)
+      return
+    }
+  }
+
+  if (cliRequestHasLoad(initialCli) || initialCli.replace) {
+    for (const missing of initialCli.missing) {
+      writeStdioSafe(process.stderr, `File not found: ${missing}\n`)
+    }
+    pendingCliLoads.push(initialCli)
+  }
+
   // Set app user model id for windows
   electronApp.setAppUserModelId('com.gatewizard.gui')
 
@@ -1334,6 +1492,8 @@ app.whenReady().then(async () => {
   startBackend()
   try {
     await waitForBackendHealth()
+    cliBackendReady = true
+    flushCliLoads()
     setSplashProgressUpdate({
       message: 'Ready',
       percent: 100,
@@ -1390,6 +1550,14 @@ app.on('before-quit', () => {
   stopBackendFileWatch()
   killAnimationEncodeChild()
   stopBackend()
+  if (cliServer) {
+    try {
+      cliServer.close()
+    } catch {
+      /* already closed */
+    }
+    cliServer = null
+  }
 })
 
 // Quit when all windows are closed, except on macOS. There, it's common
@@ -1892,6 +2060,12 @@ ipcMain.handle('zoom:setDefault', (_event, factor) => {
 })
 
 ipcMain.handle('app:launchCwd', () => LAUNCH_CWD)
+
+ipcMain.handle('cli:ready', () => {
+  cliRendererReady = true
+  flushCliLoads()
+  return true
+})
 
 ipcMain.handle('window:isFocused', () => {
   if (!mainWindow || mainWindow.isDestroyed()) return false

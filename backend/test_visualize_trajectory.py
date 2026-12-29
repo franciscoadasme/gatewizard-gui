@@ -49,6 +49,16 @@ def test_build_logical_map_two_files_mixed_stride():
     assert logical == [0, 2, 4, 5, 8]
 
 
+def test_build_logical_map_window_then_stride():
+    a = Path("a.xtc")
+    # raw 0..9, window 2..8, stride 2 → 2, 4, 6, 8
+    logical = build_logical_map([10], [a], {"a.xtc": 2}, first_frame=2, last_frame=8)
+    assert logical == [2, 4, 6, 8]
+    # window starts off the stride grid: 3..8 → 3, 5, 7
+    logical = build_logical_map([10], [a], {"a.xtc": 2}, first_frame=3, last_frame=8)
+    assert logical == [3, 5, 7]
+
+
 def _write_multimodel_pdb(path: Path, n_models: int) -> None:
     lines = []
     for m in range(n_models):
@@ -85,6 +95,23 @@ def test_open_session_stride_and_xyz(tmp_path: Path):
     assert abs(f2["x"][0] - 4.0) < 1e-3
     assert len(f0["x"]) == len(f0["y"]) == len(f0["z"])
     assert info.get("box") is None
+
+
+def test_open_session_first_last_window(tmp_path: Path):
+    pdb = tmp_path / "traj.pdb"
+    _write_multimodel_pdb(pdb, 6)
+    session = open_traj_session(
+        str(pdb), [str(pdb)], {pdb.name: 2}, first_frame=1, last_frame=4
+    )
+    info = trajectory_info_payload(session)
+    # window raw 1..4, then stride 2 from the first kept frame → 1, 3
+    assert info["logical_frame_count"] == 2
+    assert info["first_frame"] == 1
+    assert info["last_frame"] == 4
+    f0 = frame_xyz_columnar(session, 0)
+    f1 = frame_xyz_columnar(session, 1)
+    assert abs(f0["x"][0] - 1.0) < 1e-3
+    assert abs(f1["x"][0] - 3.0) < 1e-3
 
 
 def test_box_lengths_from_dimensions():

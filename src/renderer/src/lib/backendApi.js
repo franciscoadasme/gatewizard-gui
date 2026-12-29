@@ -648,6 +648,8 @@ export async function getTrajectoryXyzBuffer(payload) {
         topology_path: payload.topology_path,
         trajectory_paths: payload.trajectory_paths,
         file_strides: payload.file_strides ?? null,
+        first_frame: payload.first_frame ?? null,
+        last_frame: payload.last_frame ?? null,
         frame: payload.frame ?? 0,
         count: payload.count ?? 1
       })

@@ -13,7 +13,7 @@ Desktop application for membrane protein preparation, system building, equilibra
 
 ## Features
 
-- **Visualize** — 3D structures, trajectories, animation, short loops, structure checker, minimize
+- **Visualize** — 3D structures, trajectories, animation, short loops, structure checker, minimize. **Styles** applies a ready-made look, and **Skin** draws a molecular surface. Files can also be opened from the command line
 - **Preparation** — pKa (PROPKA), protonation, termini capping, short loops, alternate conformations
 - **Membrane builder** — orient protein, pack lipids and solvent, Amber parametrization. Lipid catalog: [builder reference](https://maurobedoya.github.io/gatewizard/api/builder/#available-lipids)
 - **Equilibration** — NAMD, GROMACS, OpenMM, and Amber (NVT, NPT, NPAT, NPγT), including **Run on cluster**
@@ -31,6 +31,30 @@ Platform steps (WSL, `.deb`, AppImage, macOS Gatekeeper): [Installation → Desk
 Uninstall (including `sudo apt purge` to delete the embedded environment): [Installation → Uninstallation](https://maurobedoya.github.io/gatewizard/installation/#uninstallation).
 
 Display GPU and memory overrides: [Troubleshooting](https://maurobedoya.github.io/gatewizard/troubleshooting/#desktop-gui-display-gpu-and-memory).
+
+## Command line
+
+On Linux and WSL the launcher is `gatewizard-gui-linux`. On macOS, run the executable inside the installed app, for example `/Applications/gatewizard-gui-mac.app/Contents/MacOS/gatewizard-gui-mac protein.pdb`. Paths are read from the folder where you run the command.
+
+```bash
+gatewizard-gui-linux protein.pdb
+gatewizard-gui-linux ligand.pdb receptor.pdb
+gatewizard-gui-linux system.prmtop run.dcd --stride 10
+gatewizard-gui-linux --top system.pdb --traj snap_001.pdb snap_002.pdb --first 0 --last 200
+gatewizard-gui-linux --traj-mols pose1.pdb pose2.pdb pose3.pdb
+gatewizard-gui-linux --models all nmr.pdb
+gatewizard-gui-linux scene_view.json
+gatewizard-gui-linux --animation animation.json
+gatewizard-gui-linux --help
+```
+
+Several coordinate files open as separate molecules. A topology followed by trajectory files opens one movie. `--traj-mols` plays coordinate files as one trajectory. `--first` and `--last` keep a frame window, and `--models all` loads every entry in a multi-model file. A saved view or animation JSON restores that scene. If GateWizard is already open, the same command loads the files in that window. The full option list is in the [User guide](https://maurobedoya.github.io/gatewizard/user-guide/#command-line).
+
+From a development checkout:
+
+```bash
+npm run dev -- -- protein.pdb
+```
 
 ## Cluster profiles
 

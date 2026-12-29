@@ -6429,6 +6429,12 @@ class TrajectoryInfoRequest(BaseModel):
     file_strides: dict[str, int] | None = Field(
         None, description="Per-file stride keyed by basename"
     )
+    first_frame: int | None = Field(
+        None, description="First raw frame to keep, 0-based and inclusive"
+    )
+    last_frame: int | None = Field(
+        None, description="Last raw frame to keep, 0-based and inclusive"
+    )
     cache_dir: str | None = Field(
         None, description="Working directory for .gatewizard/traj_cache (optional)"
     )
@@ -6444,7 +6450,11 @@ def trajectory_save_frame(payload: TrajectorySaveFrameRequest) -> dict:
     """Write one logical frame as a single-model PDB."""
     try:
         session = open_traj_session(
-            payload.topology_path, payload.trajectory_paths, payload.file_strides
+            payload.topology_path,
+            payload.trajectory_paths,
+            payload.file_strides,
+            payload.first_frame,
+            payload.last_frame,
         )
         seek_logical_frame(session, payload.frame)
         path = write_current_frame_pdb(session.universe, payload.dest)
@@ -6487,7 +6497,11 @@ class TrajectoryAlignRequest(TrajectoryInfoRequest):
 def trajectory_cache(payload: TrajectoryInfoRequest) -> dict:
     try:
         session = open_traj_session(
-            payload.topology_path, payload.trajectory_paths, payload.file_strides
+            payload.topology_path,
+            payload.trajectory_paths,
+            payload.file_strides,
+            payload.first_frame,
+            payload.last_frame,
         )
         return sanitize_value(ensure_traj_sidecar(session, payload.cache_dir, start=True))
     except FileNotFoundError as ex:
@@ -6502,7 +6516,11 @@ def trajectory_cache(payload: TrajectoryInfoRequest) -> dict:
 def trajectory_cache_data(payload: TrajectoryInfoRequest) -> Response:
     try:
         session = open_traj_session(
-            payload.topology_path, payload.trajectory_paths, payload.file_strides
+            payload.topology_path,
+            payload.trajectory_paths,
+            payload.file_strides,
+            payload.first_frame,
+            payload.last_frame,
         )
         job = wait_traj_sidecar(session, payload.cache_dir)
         data = job.path.read_bytes()
@@ -6519,7 +6537,11 @@ def trajectory_cache_data(payload: TrajectoryInfoRequest) -> Response:
 def trajectory_info(payload: TrajectoryInfoRequest) -> dict:
     try:
         session = open_traj_session(
-            payload.topology_path, payload.trajectory_paths, payload.file_strides
+            payload.topology_path,
+            payload.trajectory_paths,
+            payload.file_strides,
+            payload.first_frame,
+            payload.last_frame,
         )
         return sanitize_value(trajectory_info_payload(session))
     except FileNotFoundError as ex:
@@ -6535,7 +6557,11 @@ def trajectory_xyz(payload: TrajectoryFrameRequest) -> Response:
     """Raw float32 xyz for playback (header + frames). Not gzipped."""
     try:
         session = open_traj_session(
-            payload.topology_path, payload.trajectory_paths, payload.file_strides
+            payload.topology_path,
+            payload.trajectory_paths,
+            payload.file_strides,
+            payload.first_frame,
+            payload.last_frame,
         )
         blob = frame_xyz_binary(session, payload.frame, payload.count)
         return Response(content=blob, media_type="application/octet-stream")
@@ -6551,7 +6577,11 @@ def trajectory_xyz(payload: TrajectoryFrameRequest) -> Response:
 def trajectory_align(payload: TrajectoryAlignRequest) -> Response:
     try:
         session = open_traj_session(
-            payload.topology_path, payload.trajectory_paths, payload.file_strides
+            payload.topology_path,
+            payload.trajectory_paths,
+            payload.file_strides,
+            payload.first_frame,
+            payload.last_frame,
         )
         result = compute_traj_alignment(
             session,
@@ -6573,7 +6603,11 @@ def trajectory_align(payload: TrajectoryAlignRequest) -> Response:
 def trajectory_frame(payload: TrajectoryFrameRequest) -> Response:
     try:
         session = open_traj_session(
-            payload.topology_path, payload.trajectory_paths, payload.file_strides
+            payload.topology_path,
+            payload.trajectory_paths,
+            payload.file_strides,
+            payload.first_frame,
+            payload.last_frame,
         )
         if not payload.full:
             return large_json_response(frame_xyz_packed(session, payload.frame, payload.count))

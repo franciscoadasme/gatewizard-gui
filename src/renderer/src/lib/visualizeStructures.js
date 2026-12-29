@@ -89,6 +89,8 @@ function normalizeBoxLengths(raw) {
  *   logicalFrame: number,
  *   logicalFrameCount: number,
  *   rawFrameCounts: number[],
+ *   firstFrame: number | null,
+ *   lastFrame: number | null,
  *   box: [number, number, number] | null,
  *   alignment: {
  *     mode: 'align' | 'rmsd',
@@ -124,11 +126,21 @@ export function normalizeTrajectoryMeta(raw) {
       Math.round(Number(o.logicalFrame) || 0)
     )
   )
+  const firstFrame =
+    o.firstFrame == null && o.first_frame == null
+      ? null
+      : Math.max(0, Math.round(Number(o.firstFrame ?? o.first_frame) || 0))
+  const lastFrame =
+    o.lastFrame == null && o.last_frame == null
+      ? null
+      : Math.max(0, Math.round(Number(o.lastFrame ?? o.last_frame) || 0))
   return {
     files,
     logicalFrame,
     logicalFrameCount,
     rawFrameCounts: rawCounts,
+    firstFrame,
+    lastFrame,
     box: normalizeBoxLengths(o.box),
     alignment: normalizeTrajAlignment(o.alignment)
   }

@@ -97,18 +97,42 @@ def load_traj_universe(topology: Path, trajectories: list[Path]) -> mda.Universe
     return mda.Universe(top_str, [str(t) for t in coord_trajs])
 
 
+def _normalize_frame_bound(value: int | None) -> int | None:
+    if value is None:
+        return None
+    return int(value)
+
+
 def build_logical_map(
     raw_counts: list[int],
     trajectories: list[Path],
     file_strides: dict[str, int] | None,
+    first_frame: int | None = None,
+    last_frame: int | None = None,
 ) -> list[int]:
-    """Global raw frame indices (into a concatenated universe) kept after stride."""
+    """Global raw frame indices kept after the frame window and stride.
+
+    ``first_frame`` and ``last_frame`` are inclusive 0-based indices into the
+    concatenated raw trajectory. The window is applied before stride: each file
+    keeps every Nth frame among the raw frames that fall inside the window.
+    """
+    total = sum(max(0, int(n)) for n in raw_counts)
+    start = 0 if first_frame is None else max(0, int(first_frame))
+    end = (total - 1) if last_frame is None else int(last_frame)
+    if total <= 0 or end < start:
+        return []
+    end = min(end, total - 1)
     logical: list[int] = []
     offset = 0
     for path, n_raw in zip(trajectories, raw_counts):
         stride = lookup_file_stride(file_strides, path)
         n = max(0, int(n_raw))
-        for local_i in range(0, n, stride):
+        in_window = [
+            local_i
+            for local_i in range(n)
+            if start <= offset + local_i <= end
+        ]
+        for local_i in in_window[::stride]:
             logical.append(offset + local_i)
         offset += n
     return logical
@@ -124,10 +148,17 @@ def per_file_frame_counts(universe: mda.Universe, n_files: int) -> list[int]:
     return [int(len(traj))]
 
 
-def _traj_cache_key(topology: Path, trajectories: list[Path], mtimes: tuple[float, ...]) -> str:
+def _traj_cache_key(
+    topology: Path,
+    trajectories: list[Path],
+    mtimes: tuple[float, ...],
+    first_frame: int | None = None,
+    last_frame: int | None = None,
+) -> str:
     parts = [str(topology.resolve()), *(str(p.resolve()) for p in trajectories)]
     stamp = ",".join(f"{t:.6f}" for t in mtimes)
-    return "|".join(parts) + f"|mt:{stamp}"
+    window = f"|win:{first_frame}:{last_frame}"
+    return "|".join(parts) + f"|mt:{stamp}" + window
 
 
 def ss_assignment_source_path(*candidates: str | Path | None) -> str | None:
@@ -154,6 +185,8 @@ class TrajSession:
     raw_counts: list[int]
     logical_raw: list[int]
     mtimes: tuple[float, ...]
+    first_frame: int | None = None
+    last_frame: int | None = None
     xyz_bytes: dict[int, bytes] = field(default_factory=dict)
     xyz_lru: list[int] = field(default_factory=list)
 
@@ -200,6 +233,8 @@ def sidecar_identity(session: TrajSession) -> str:
         *(str(p.resolve()) for p in session.trajectories),
         ",".join(f"{t:.6f}" for t in session.mtimes),
         strides,
+        str(session.first_frame),
+        str(session.last_frame),
         str(session.logical_frame_count),
         str(int(session.universe.atoms.n_atoms)),
     ]
@@ -404,6 +439,8 @@ def open_traj_session(
     topology_path: str,
     trajectory_paths: list[str],
     file_strides: dict[str, int] | None = None,
+    first_frame: int | None = None,
+    last_frame: int | None = None,
 ) -> TrajSession:
     topology = Path(topology_path).expanduser().resolve()
     if not topology.is_file():
@@ -418,16 +455,22 @@ def open_traj_session(
             "No coordinate trajectory found. Add DCD, XTC, TRR, NC, MDCRD, or a multi-model PDB."
         )
     strides = {str(k): max(1, int(v or 1)) for k, v in (file_strides or {}).items()}
+    first = _normalize_frame_bound(first_frame)
+    last = _normalize_frame_bound(last_frame)
     mtimes = _stat_mtimes(topology, coord_trajs)
-    key = _traj_cache_key(topology, coord_trajs, mtimes)
+    key = _traj_cache_key(topology, coord_trajs, mtimes, first, last)
     with _TRAJ_CACHE_LOCK:
         hit = _TRAJ_CACHE.get(key)
         if hit is not None:
-            if hit.file_strides != strides:
+            if hit.file_strides != strides or hit.first_frame != first or hit.last_frame != last:
                 hit.xyz_bytes.clear()
                 hit.xyz_lru.clear()
             hit.file_strides = strides
-            hit.logical_raw = build_logical_map(hit.raw_counts, hit.trajectories, strides)
+            hit.first_frame = first
+            hit.last_frame = last
+            hit.logical_raw = build_logical_map(
+                hit.raw_counts, hit.trajectories, strides, first, last
+            )
             return hit
         universe = load_traj_universe(topology, coord_trajs)
         raw_counts = per_file_frame_counts(universe, len(coord_trajs))
@@ -440,8 +483,10 @@ def open_traj_session(
             file_strides=strides,
             universe=universe,
             raw_counts=raw_counts,
-            logical_raw=build_logical_map(raw_counts, coord_trajs, strides),
+            logical_raw=build_logical_map(raw_counts, coord_trajs, strides, first, last),
             mtimes=mtimes,
+            first_frame=first,
+            last_frame=last,
         )
         _TRAJ_CACHE[key] = session
         return session
@@ -497,9 +542,11 @@ def trajectory_info_payload(session: TrajSession) -> dict:
     except Exception:
         dt = None
     files = []
+    offset = 0
     for path, n_raw in zip(session.trajectories, session.raw_counts):
         stride = lookup_file_stride(session.file_strides, path)
-        kept = len(range(0, int(n_raw), stride)) if n_raw > 0 else 0
+        kept = sum(1 for raw in session.logical_raw if offset <= raw < offset + int(n_raw))
+        offset += int(n_raw)
         files.append(
             {
                 "path": str(path),
@@ -514,6 +561,8 @@ def trajectory_info_payload(session: TrajSession) -> dict:
         "atom_count": int(session.universe.atoms.n_atoms),
         "logical_frame_count": session.logical_frame_count,
         "raw_frame_count": int(sum(session.raw_counts)),
+        "first_frame": session.first_frame,
+        "last_frame": session.last_frame,
         "dt_ps": dt,
         "box": trajectory_box_lengths(session),
         "files": files,

@@ -180,20 +180,28 @@ function assertLinuxElectronLibs(binPath) {
 }
 
 function buildInstanceLockShell() {
-  return `
-# One launcher at a time. The kernel drops this lock when the shell exits.
-gw_instance_dir="\${XDG_CONFIG_HOME:-\$HOME/.config}/gatewizard-gui"
-mkdir -p "\$gw_instance_dir"
-if command -v flock >/dev/null 2>&1; then
-  exec 9>"\$gw_instance_dir/instance.lock"
-  if ! flock -n 9; then
-    echo "------------------------------------------------------------" >&2
-    echo "GateWizard is already open. Close that window, then start it again." >&2
-    echo "------------------------------------------------------------" >&2
-    exit 1
-  fi
-fi
-`
+  return [
+    '',
+    '# One launcher at a time. The kernel drops this lock when the shell exits.',
+    '# A second launch keeps going so the open window can load the new files.',
+    '# --help and --version skip the lock and print, then exit.',
+    'gw_cli_passthrough=0',
+    'for gw_arg in "$@"; do',
+    '  case "$gw_arg" in',
+    '    -h|--help|-V|--version) gw_cli_passthrough=1 ;;',
+    '  esac',
+    'done',
+    'gw_instance_dir="${XDG_CONFIG_HOME:-$HOME/.config}/gatewizard-gui"',
+    'mkdir -p "$gw_instance_dir"',
+    'if [ "$gw_cli_passthrough" = 0 ] && command -v flock >/dev/null 2>&1; then',
+    '  exec 9>"$gw_instance_dir/instance.lock"',
+    '  if ! flock -n 9; then',
+    '    GATEWIZARD_CLI_HANDOFF=1',
+    '    export GATEWIZARD_CLI_HANDOFF',
+    '  fi',
+    'fi',
+    ''
+  ].join('\n')
 }
 
 function buildWrapperScript(realBinName) {
