@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.17] - 2026-12-28
+
 ### Added
 
 - **Command line:** start GateWizard with structure and trajectory files. `gatewizard-gui-linux protein.pdb` opens that structure. Several coordinate files open as independent molecules. A topology followed by a DCD, XTC, or other trajectory opens the movie, and `--stride`, `--first`, and `--last` choose the frames. `--traj-mols` plays several PDBs as one trajectory. `--models all` loads every model in a multi-model file. A saved view or animation JSON opens the same way, or with `--view` and `--animation`. A second launch sends the new files to the open window. `gatewizard-gui-linux --help` prints the options.
@@ -18,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **API requirement:** the app requires gatewizard **>= 1.0.58**.
 - **Ligand bonds:** ligands shown as ball and stick use bond colors by atom (split) by default.
 - **Animation scene settings:** capturing a key on any timeline track also saves changes to the background and lighting. Backgrounds blend between keys, and Goodsell and glowing materials switch halfway through a transition.
 - **Builder lipid picker:** the **Ext** column is now **Amber**. It shows ✓ for the 258 lipids whose parameters ship with the Amber lipid force field (lipid21 / lipid17), and stays blank for the 3770 PACKMOL-Memgen Lipid_ext lipids, which are not part of Amber. Their validity should be checked in the literature. The narrower column leaves more room for the chemical name. Hovering a row or the selected lipid names its parameter source, a selected Lipid_ext lipid shows **PACKMOL-Memgen** after its name, and search matches `amber` or `memgen`.
